@@ -5,6 +5,7 @@ import(
  "os"
  "time"
  "sync"
+ "strconv"
 
  "github.com/stevessr/web-mcp/internal/diagnostics"
  "github.com/stevessr/web-mcp/internal/settings"
@@ -30,6 +31,8 @@ func main(){
   mygo.NewWindow(mygo.WindowOptions{Title:"Web-MCP",Content:ui.View(func(){
    preferences,prefErr:=settings.Load()
    defaultShell:=ui.NewSignal(preferences.Shell)
+   idleSeconds:=ui.NewSignal(strconv.Itoa(int(preferences.IdleTimeout().Seconds())))
+   shellStatus:=ui.NewSignal("No retained shell")
    persistentMode:=ui.NewSignal("off")
    if preferences.Persistent{persistentMode.Set("on")}
    activeShell:=ui.NewSignal("No active shell configuration")
@@ -50,6 +53,7 @@ func main(){
    refresh:=func(){
     if srv==nil{return}
     activity.Set(srv.Engine.Gate.ActivityText())
+    shellStatus.Set(srv.Engine.ShellStatus())
     id,detail:=srv.Engine.Gate.Snapshot()
     // Automatic polling must not silently switch the request bound to the approval buttons.
     if shown!="" && shown!=id {shown="";request.Set("Displayed request expired or completed. Review the next request explicitly.")}
@@ -83,15 +87,19 @@ func main(){
     ui.TextInput(defaultShell).Placeholder("pwsh / bash / fish / sh")
     ui.Text("Retain approved shell state (on/off; off recommended)")
     ui.TextInput(persistentMode).Placeholder("on / off")
+    ui.Text("Retained shell idle timeout (30–120 seconds)")
+    ui.TextInput(idleSeconds).Placeholder("120")
     ui.Button("Save shell preferences").OnClick(func(){
      if persistentMode.Peek()!="on"&&persistentMode.Peek()!="off"{prefStatus.Set("Mode must be on or off");return}
-     next:=settings.Settings{Shell:defaultShell.Peek(),Persistent:persistentMode.Peek()=="on"}
+     seconds,err:=strconv.Atoi(idleSeconds.Peek());if err!=nil||seconds<30||seconds>120{prefStatus.Set("Idle timeout must be 30–120 seconds");return}
+     next:=settings.Settings{Shell:defaultShell.Peek(),Persistent:persistentMode.Peek()=="on",IdleSeconds:seconds}
      if err:=settings.Save(next);err!=nil{prefStatus.Set(err.Error());return}
      preferences=next
      prefStatus.Set("Saved. Stop and restart local MCP to apply.")
     })
     ui.Text(prefStatus)
     ui.Text(activeShell)
+    ui.Text(shellStatus)
     ui.Button("Reset retained shell").OnClick(func(){
      if srv==nil{prefStatus.Set("No local server running");return}
      if srv.Engine.ResetShell(){prefStatus.Set("Retained shell cleared")}else{prefStatus.Set("Shell busy; stop the service to cancel")}
@@ -123,8 +131,10 @@ func main(){
      if srv!=nil{address.Set(srv.URL);status.Set("Local server running")}
     })
     ui.Button("Stop all / revoke token").OnClick(func(){
-     if srv!=nil{activity.Set(srv.Engine.Gate.ActivityText())}
-     stop();activeShell.Set("No active shell configuration");shown="";address.Set("");token.Set("");request.Set("No pending request");pendingStatus.Set("No pending request");status.Set("Stopped")
+     previous:=srv
+     stop()
+     if previous!=nil{activity.Set(previous.Engine.Gate.ActivityText())}
+     shellStatus.Set("No retained shell");activeShell.Set("No active shell configuration");shown="";address.Set("");token.Set("");request.Set("No pending request");pendingStatus.Set("No pending request");status.Set("Stopped")
     })
     ui.Text(status)
     ui.Text("Endpoint")

@@ -125,7 +125,7 @@ func OpenWithSettings(dir string,options settings.Settings) (*Engine,error) {
  if err!=nil{return nil,err}
  root,err:=os.OpenRoot(absolute)
  if err!=nil{return nil,err}
- return &Engine{Root:root,Dir:absolute,options:options},nil
+ return &Engine{Root:root,Dir:absolute,options:options,sessions:sessions{idle:options.IdleTimeout()}},nil
 }
 
 func (e *Engine) Shell(ctx context.Context,a ShellArgs)(Result,error){
@@ -145,6 +145,8 @@ func (e *Engine) Shell(ctx context.Context,a ShellArgs)(Result,error){
   return e.run(ctx,a.Shell,args)
  })
 }
+
+func(e *Engine) ShellStatus()string{return e.sessions.status()}
 
 func(e *Engine) ResetShell()bool{return e.sessions.reset()}
 

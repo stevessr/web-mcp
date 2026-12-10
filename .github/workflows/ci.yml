@@ -26,7 +26,10 @@ jobs:
             sleep "$((attempt * 5))"
           done
       - run: go vet ./internal/...
-      - run: go test -count=1 -timeout=90s ./internal/...
+      - name: Install Fish for Linux compatibility tests
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fish
+      - run: go test -v -count=1 -timeout=90s ./internal/...
       - run: go build -trimpath -o dist/web-mcp${{ runner.os == 'Windows' && '.exe' || '' }} .
       - uses: actions/upload-artifact@v4
         with:

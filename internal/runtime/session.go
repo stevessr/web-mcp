@@ -121,10 +121,13 @@ type sessions struct{
  timer *time.Timer
  closed bool
  generation uint64
+ idle time.Duration
+ expires time.Time
 }
 
 func(p *sessions) resetLocked(){
  p.generation++
+ p.expires=time.Time{}
  if p.timer!=nil{p.timer.Stop();p.timer=nil}
  if p.current!=nil{p.current.close();p.current=nil}
 }
@@ -147,7 +150,10 @@ func(p *sessions) run(ctx context.Context,dir,shell,source string)(Result,error)
  out,err:=p.current.run(ctx,source)
  if err!=nil{p.resetLocked();return out,err}
  gen:=p.generation
- p.timer=time.AfterFunc(sessionIdle,func(){
+ idle:=p.idle
+ if idle<=0{idle=sessionIdle}
+ p.expires=time.Now().Add(idle)
+ p.timer=time.AfterFunc(idle,func(){
   p.mu.Lock();defer p.mu.Unlock()
   if p.generation==gen{p.resetLocked()}
  })
@@ -160,4 +166,15 @@ func(p *sessions) reset()bool{
  if p.closed{return false}
  p.resetLocked()
  return true
+}
+
+func(p *sessions) status()string{
+ // Polling must never block the desktop thread while a command is running.
+ if !p.mu.TryLock(){return "Retained shell busy"}
+ defer p.mu.Unlock()
+ if p.closed{return "Retained shell closed"}
+ if p.current==nil||p.current.exited(){return "No retained shell"}
+ left:=time.Until(p.expires).Round(time.Second)
+ if left<0{left=0}
+ return fmt.Sprintf("Retained %s shell; idle expiry in %s",p.current.shell,left)
 }
