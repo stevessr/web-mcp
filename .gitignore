@@ -1,0 +1,6 @@
+/build/
+/.mygo/
+/web-mcp
+/web-mcp.exe
+*.log
+.env

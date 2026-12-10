@@ -1,3 +1,42 @@
 # Web-MCP
 
-A Go desktop-controlled MCP execution environment for a user's own machine. Remote operations require local authorization. See the implementation branch for development.
+Go + MyGo native desktop console for using your own computer as an MCP execution environment.
+
+**This is a supervised host runtime, not a virtual machine.** Start with a dedicated low-privilege account or an actual disposable VM. Commands run with that account's permissions; workspace confinement applies to direct file tools only. Never expose an unattended host with arbitrary command execution.
+
+## Run
+
+Requires Go 1.27.3+, MyGo platform prerequisites (GTK4 on Linux), and optional cloudflared, PowerShell 7, Bash, Fish, Node.js or Bun. MoeJS is embedded.
+
+    go mod tidy
+    go run .
+
+Start the local service from the desktop console, choose a dedicated workspace and copy the endpoint and newly generated bearer token. The tunnel is separately opt-in and may be stopped/restarted without stopping the local MCP service. The GUI polls connection state twice per second and displays the current public URL, or the local URL if the tunnel has exited. It also shows which optional runtimes are available on PATH. Leave the domain blank for a Quick Tunnel; for a named tunnel supply the HTTPS public origin, local cloudflared config path and tunnel name. Configure its ingress in Cloudflare to point to http://127.0.0.1:8765. Set the named tunnel originRequest.httpHostHeader to 127.0.0.1:8765 to preserve the SDK's localhost protection. Use Cloudflare Access for a named tunnel when available. The supplied domain does not provision DNS.
+
+The MCP endpoint is /mcp. Use Streamable HTTP with an Authorization: Bearer header. Quick Tunnel does not support SSE, so this server uses stateless JSON responses. Clients must support custom HTTP headers; OAuth discovery is not implemented.
+
+## Tools
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| sh | command, shell?, persistent? | Configurable default; explicit pwsh/bash/fish/sh; retained session requires local opt-in |
+| exec | program, args? | Installed executable, argv without implicit shell |
+| read | path | Relative regular file, bounded text output |
+| write | path, content | Creates a new file exclusively; no overwrite yet |
+| node | code, runtime? | node/bun/moejs; default moejs; embedded JS completion value |
+
+## Shell preferences
+
+Save the default shell and persistent mode in the local GUI. Defaults are pwsh on Windows and sh elsewhere, and persistence is off. Settings are stored in the user configuration directory, not in the repository, and apply when the local server next starts. The GUI displays the active configuration separately from saved preferences. Invalid or oversized settings fall back to platform defaults with persistence off. A client may override the shell; when persistence is enabled locally, it may request a fresh process using persistent=false.
+
+Persistent mode retains one shell process in memory (working directory, variables and functions), with combined stdout/stderr. The local Reset retained shell button destroys an idle retained process without stopping the server. Switching shell, a command timeout, a protocol error, two minutes of inactivity, or server shutdown destroys the retained session. It does not survive app restart and does not replay commands. It is intended for noninteractive commands; terminal input, background jobs and commands that replace/exit the shell are unsupported. Every command still requires separate approval. This is not a sandbox; child-process-tree cleanup is not yet guaranteed.
+
+Every call queues an exact request for local approval. Click Review pending request, inspect the complete JSON and approve or deny once. Polling never silently binds the approval buttons to a new request. Approval expires after 45 seconds; execution is bounded to 30 seconds. Only one request is active at a time. Outputs are limited to 64 KiB per stream. The approval JSON is limited to 4 KiB. MoeJS runs without Node APIs, with a 32 MiB JS allocation budget. Node/Bun use installed executables.
+
+The service listens only on loopback, authenticates every request, rejects browser origins, and stops/revokes its ephemeral token on local shutdown. Stopping the server cancels active requests; child-process trees may survive on some OSes and need stronger OS-specific containment before production. Do not run as administrator/root. No credentials should be stored in the repository.
+
+## Development
+
+MVP: native desktop control, five typed tools, JSON transport, temporary/named tunnel lifecycle. CI builds and uploads platform binaries for development testing. These are not installers and may require native desktop dependencies. Next: real desktop and tunnel tests, OS job/process-group isolation, safe editing, binary file transfer and installers. No OAuth yet.
+
+References: https://mygo.run/docs ; https://github.com/modelcontextprotocol/go-sdk ; https://developers.cloudflare.com/tunnel/ ; https://github.com/MoeForge/moejs

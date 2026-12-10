@@ -1,0 +1,36 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Resolve modules (retry transient network errors)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if go mod tidy; then exit 0; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+      - run: go vet ./internal/...
+      - run: go test -count=1 -timeout=90s ./internal/...
+      - run: go build -trimpath -o dist/web-mcp${{ runner.os == 'Windows' && '.exe' || '' }} .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-mcp-${{ runner.os }}-${{ runner.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
