@@ -45,9 +45,11 @@ func main(){
    request:=ui.NewSignal("No pending request")
    dependencies:=ui.NewSignal(diagnostics.Report())
    pendingStatus:=ui.NewSignal("No pending request")
+   activity:=ui.NewSignal("No activity recorded")
    var shown string
    refresh:=func(){
     if srv==nil{return}
+    activity.Set(srv.Engine.Gate.ActivityText())
     id,detail:=srv.Engine.Gate.Snapshot()
     // Automatic polling must not silently switch the request bound to the approval buttons.
     if shown!="" && shown!=id {shown="";request.Set("Displayed request expired or completed. Review the next request explicitly.")}
@@ -100,6 +102,7 @@ func main(){
      if dir.Peek()==""{status.Set("Choose a workspace first");return}
      var err error
      srv,err=server.StartWithSettings(dir.Peek(),preferences);if err!=nil{status.Set(err.Error());return}
+     activity.Set("No activity recorded")
      status.Set("Local server running");address.Set(srv.URL);token.Set(srv.Token)
      mode:="fresh process";if preferences.Persistent{mode="retained session"}
      activeShell.Set("Active shell: "+preferences.Shell+" / "+mode)
@@ -120,6 +123,7 @@ func main(){
      if srv!=nil{address.Set(srv.URL);status.Set("Local server running")}
     })
     ui.Button("Stop all / revoke token").OnClick(func(){
+     if srv!=nil{activity.Set(srv.Engine.Gate.ActivityText())}
      stop();activeShell.Set("No active shell configuration");shown="";address.Set("");token.Set("");request.Set("No pending request");pendingStatus.Set("No pending request");status.Set("Stopped")
     })
     ui.Text(status)
@@ -140,6 +144,9 @@ func main(){
       if srv!=nil && srv.Engine.Gate.Decide(shown,false){shown="";request.Set("Denied")}
      })
     })
+    ui.Text("Recent local activity (metadata only)").Style(s.FontSize(16))
+    ui.Button("Clear activity").OnClick(func(){if srv!=nil{srv.Engine.Gate.ClearHistory()};activity.Set("No activity recorded")})
+    ui.Text(activity)
    })
   })})
  })
