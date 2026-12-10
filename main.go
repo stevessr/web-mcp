@@ -3,6 +3,10 @@ package main
 import(
  "log"
  "os"
+ "time"
+ "sync"
+
+ "github.com/stevessr/web-mcp/internal/diagnostics"
 
  "github.com/egoist/mygo"
  s "github.com/egoist/mygo/style"
@@ -16,6 +20,11 @@ func main(){
  var tun *tunnel.Tunnel
  stop:=func(){if tun!=nil{tun.Stop();tun=nil};if srv!=nil{srv.Stop();srv=nil}}
  defer stop()
+ done:=make(chan struct{})
+ var closeOnce sync.Once
+ endRefresh:=func(){closeOnce.Do(func(){close(done)})}
+ defer endRefresh()
+ mygo.App.OnWillQuit(func(_ *mygo.QuitEvent){endRefresh();stop()})
  mygo.App.WhenReady(func(){
   mygo.NewWindow(mygo.WindowOptions{Title:"Web-MCP",Content:ui.View(func(){
    dir:=ui.NewSignal("")
@@ -26,17 +35,40 @@ func main(){
    address:=ui.NewSignal("")
    token:=ui.NewSignal("")
    request:=ui.NewSignal("No pending request")
+   dependencies:=ui.NewSignal(diagnostics.Report())
+   pendingStatus:=ui.NewSignal("No pending request")
    var shown string
    refresh:=func(){
     if srv==nil{return}
     id,detail:=srv.Engine.Gate.Snapshot()
-    shown=id
-    request.Set(detail)
+    // Automatic polling must not silently switch the request bound to the approval buttons.
+    if shown!="" && shown!=id {shown="";request.Set("Displayed request expired or completed. Review the next request explicitly.")}
+    if id==""{pendingStatus.Set(detail)}else{pendingStatus.Set("Request waiting for local review")}
     if tun!=nil{a,state:=tun.Status();if a==""{address.Set(srv.URL)}else{address.Set(a)};status.Set(state);if !tun.Running(){tun=nil}}
    }
+   review:=func(){
+    if srv==nil{return}
+    id,detail:=srv.Engine.Gate.Snapshot()
+    shown=id
+    request.Set(detail)
+   }
+   go func(){
+    ticker:=time.NewTicker(500*time.Millisecond)
+    defer ticker.Stop()
+    for{
+     select{
+     case <-done:return
+     case <-ticker.C:
+      mygo.RunOnMain(func(){select{case <-done:return;default:refresh()}})
+     }
+    }
+   }()
    ui.ScrollView().Style(s.Width(s.Fill),s.Height(s.Fill),s.Gap(8),s.Padding(16)).Children(func(){
     ui.Text("Web-MCP / Local operator console").Style(s.FontSize(22))
     ui.Text("Choose a dedicated workspace. Every tool call requires local approval.")
+    ui.Text("Runtime availability")
+    ui.Text(dependencies)
+    ui.Button("Rescan installed runtimes").OnClick(func(){dependencies.Set(diagnostics.Report())})
     ui.TextInput(dir).Placeholder("Absolute workspace directory")
     ui.PrimaryButton("Start local MCP").OnClick(func(){
      if srv!=nil{return}
@@ -61,22 +93,24 @@ func main(){
      if srv!=nil{address.Set(srv.URL);status.Set("Local server running")}
     })
     ui.Button("Stop all / revoke token").OnClick(func(){
-     stop();shown="";address.Set("");token.Set("");request.Set("No pending request");status.Set("Stopped")
+     stop();shown="";address.Set("");token.Set("");request.Set("No pending request");pendingStatus.Set("No pending request");status.Set("Stopped")
     })
     ui.Text(status)
     ui.Text("Endpoint")
     ui.TextInput(address)
     ui.Text("Bearer token (private; regenerated on restart)")
     ui.TextInput(token)
-    ui.Button("Refresh status and pending request").OnClick(refresh)
+    ui.Text(pendingStatus)
+    ui.Button("Review pending request").OnClick(review)
+    ui.Button("Refresh connection status").OnClick(refresh)
     ui.Text("Review full JSON before approving. Never approve unknown commands.")
     ui.Text(request)
     ui.Row().Style(s.Gap(8)).Children(func(){
      ui.Button("Approve displayed request once").OnClick(func(){
-      if srv!=nil{if srv.Engine.Gate.Decide(shown,true){shown="";request.Set("Approved; refresh for next request")}}
+      if srv!=nil{if srv.Engine.Gate.Decide(shown,true){shown="";request.Set("Approved; review the next request explicitly")}}
      })
      ui.Button("Deny displayed request").OnClick(func(){
-      if srv!=nil{srv.Engine.Gate.Decide(shown,false);shown="";request.Set("Denied")}
+      if srv!=nil && srv.Engine.Gate.Decide(shown,false){shown="";request.Set("Denied")}
      })
     })
    })

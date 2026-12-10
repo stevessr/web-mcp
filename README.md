@@ -11,7 +11,7 @@ Requires Go 1.27.3+, MyGo platform prerequisites (GTK4 on Linux), and optional c
     go mod tidy
     go run .
 
-Start the local service from the desktop console, choose a dedicated workspace and copy the endpoint and newly generated bearer token. The tunnel is separately opt-in and may be stopped/restarted without stopping the local MCP service. Refresh displays the current public URL, or the local URL if the tunnel has exited. Leave the domain blank for a Quick Tunnel; for a named tunnel supply the HTTPS public origin, local cloudflared config path and tunnel name. Configure its ingress in Cloudflare to point to http://127.0.0.1:8765. Set the named tunnel originRequest.httpHostHeader to 127.0.0.1:8765 to preserve the SDK's localhost protection. Use Cloudflare Access for a named tunnel when available. The supplied domain does not provision DNS.
+Start the local service from the desktop console, choose a dedicated workspace and copy the endpoint and newly generated bearer token. The tunnel is separately opt-in and may be stopped/restarted without stopping the local MCP service. The GUI polls connection state twice per second and displays the current public URL, or the local URL if the tunnel has exited. It also shows which optional runtimes are available on PATH. Leave the domain blank for a Quick Tunnel; for a named tunnel supply the HTTPS public origin, local cloudflared config path and tunnel name. Configure its ingress in Cloudflare to point to http://127.0.0.1:8765. Set the named tunnel originRequest.httpHostHeader to 127.0.0.1:8765 to preserve the SDK's localhost protection. Use Cloudflare Access for a named tunnel when available. The supplied domain does not provision DNS.
 
 The MCP endpoint is /mcp. Use Streamable HTTP with an Authorization: Bearer header. Quick Tunnel does not support SSE, so this server uses stateless JSON responses. Clients must support custom HTTP headers; OAuth discovery is not implemented.
 
@@ -25,12 +25,12 @@ The MCP endpoint is /mcp. Use Streamable HTTP with an Authorization: Bearer head
 | write | path, content | Creates a new file exclusively; no overwrite yet |
 | node | code, runtime? | node/bun/moejs; default moejs; embedded JS completion value |
 
-Every call queues an exact request for local approval. Refresh the pending request, inspect the complete JSON and approve or deny once. Approval expires after 45 seconds; execution is bounded to 30 seconds. Only one request is active at a time. Outputs are limited to 64 KiB per stream. The approval JSON is limited to 4 KiB. MoeJS runs without Node APIs, with a 32 MiB JS allocation budget. Node/Bun use installed executables.
+Every call queues an exact request for local approval. Click Review pending request, inspect the complete JSON and approve or deny once. Polling never silently binds the approval buttons to a new request. Approval expires after 45 seconds; execution is bounded to 30 seconds. Only one request is active at a time. Outputs are limited to 64 KiB per stream. The approval JSON is limited to 4 KiB. MoeJS runs without Node APIs, with a 32 MiB JS allocation budget. Node/Bun use installed executables.
 
 The service listens only on loopback, authenticates every request, rejects browser origins, and stops/revokes its ephemeral token on local shutdown. Stopping the server cancels active requests; child-process trees may survive on some OSes and need stronger OS-specific containment before production. Do not run as administrator/root. No credentials should be stored in the repository.
 
 ## Development
 
-MVP: native desktop control, five typed tools, JSON transport, temporary/named tunnel lifecycle. Next: automated GUI refresh, tests on real platforms, OS job/process-group isolation, safe editing, binary file transfer and packaging. No OAuth yet.
+MVP: native desktop control, five typed tools, JSON transport, temporary/named tunnel lifecycle. CI builds and uploads platform binaries for development testing. These are not installers and may require native desktop dependencies. Next: real desktop and tunnel tests, OS job/process-group isolation, safe editing, binary file transfer and installers. No OAuth yet.
 
 References: https://mygo.run/docs ; https://github.com/modelcontextprotocol/go-sdk ; https://developers.cloudflare.com/tunnel/ ; https://github.com/MoeForge/moejs
