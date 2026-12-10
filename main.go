@@ -29,13 +29,12 @@ func main(){
    var shown string
    refresh:=func(){
     if srv==nil{return}
-    shown, _ = srv.Engine.Gate.Snapshot()
     id,detail:=srv.Engine.Gate.Snapshot()
     shown=id
     request.Set(detail)
     if tun!=nil{a,state:=tun.Status();address.Set(a);status.Set(state)}
    }
-   ui.Column().Style(s.Width(s.Fill),s.Height(s.Fill),s.Gap(8),s.Padding(s.Pad(16))).Children(func(){
+   ui.ScrollView().Style(s.Width(s.Fill),s.Height(s.Fill),s.Gap(8),s.Padding(16)).Children(func(){
     ui.Text("Web-MCP / Local operator console").Style(s.FontSize(22))
     ui.Text("Choose a dedicated workspace. Every tool call requires local approval.")
     ui.TextInput(dir).Placeholder("Absolute workspace directory")

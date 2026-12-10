@@ -27,6 +27,7 @@ type Request struct {
  ID string
  Detail string
  answer chan bool
+ decided bool
 }
 
 type Gate struct {
@@ -38,14 +39,15 @@ func (g *Gate) Snapshot() (string, string) {
  g.mu.Lock()
  defer g.mu.Unlock()
  if g.pending == nil { return "", "No pending request" }
+ if g.pending.decided { return "", "Request decided; waiting for completion" }
  return g.pending.ID, g.pending.Detail
 }
 
 func (g *Gate) Decide(id string, allow bool) bool {
  g.mu.Lock()
  defer g.mu.Unlock()
- if id == "" || g.pending == nil || g.pending.ID != id { return false }
- select { case g.pending.answer <- allow: return true; default: return false }
+ if id == "" || g.pending == nil || g.pending.ID != id || g.pending.decided { return false }
+ select { case g.pending.answer <- allow: g.pending.decided=true; return true; default: return false }
 }
 
 func (g *Gate) Approve(ctx context.Context, name string, args any, action func(context.Context) (Result,error)) (Result,error) {
