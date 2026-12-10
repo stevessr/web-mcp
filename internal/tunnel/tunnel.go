@@ -26,7 +26,7 @@ func Start(publicURL,config,name string)(*Tunnel,error){
  var args []string
  publicURL=strings.TrimSpace(publicURL)
  if publicURL==""{
-  args=[]string{"tunnel","--no-autoupdate","--url","http://127.0.0.1:8765"}
+  args=[]string{"tunnel","--no-autoupdate","--url","http://127.0.0.1:8765","--http-host-header","127.0.0.1:8765"}
  }else{
   u,err:=url.Parse(publicURL)
   if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||(u.Path!=""&&u.Path!="/"){
