@@ -1,6 +1,6 @@
 package settings
 
-import "testing"
+import ("testing";"os";"path/filepath";"strings")
 
 func TestValidation(t *testing.T){
  if err:=Default().Validate();err!=nil{t.Fatal(err)}
@@ -8,4 +8,23 @@ func TestValidation(t *testing.T){
   if err:=(Settings{Shell:shell}).Validate();err!=nil{t.Fatal(err)}
  }
  if err:=(Settings{Shell:"unknown"}).Validate();err==nil{t.Fatal("unknown shell accepted")}
+}
+
+func TestSettingsRoundTrip(t *testing.T){
+ p:=filepath.Join(t.TempDir(),"web-mcp","settings.json")
+ got,err:=loadFile(p);if err!=nil||got!=Default(){t.Fatalf("missing: %+v %v",got,err)}
+ for _,want:=range []Settings{{Shell:"bash",Persistent:true},{Shell:"fish",Persistent:false}}{
+  if err:=saveFile(p,want);err!=nil{t.Fatal(err)}
+  got,err:=loadFile(p);if err!=nil||got!=want{t.Fatalf("round trip: %+v %v",got,err)}
+ }
+ if err:=saveFile(p,Settings{Shell:"invalid"});err==nil{t.Fatal("invalid save accepted")}
+ got,err=loadFile(p);if err!=nil||got!=(Settings{Shell:"fish"}){t.Fatalf("valid settings lost: %+v %v",got,err)}
+}
+func TestMalformedSettingsFailClosed(t *testing.T){
+ p:=filepath.Join(t.TempDir(),"settings.json")
+ for _,data:=range []string{`{"shell":"bash","persistent":true,"extra":1}`,`{"shell":"bash","persistent":true} {}`,`{"shell":"invalid","persistent":true}`,strings.Repeat(" ",17000)}{
+  if err:=os.WriteFile(p,[]byte(data),0600);err!=nil{t.Fatal(err)}
+  got,err:=loadFile(p)
+  if err==nil||got!=Default()||got.Persistent{t.Fatalf("unsafe fallback: %+v %v",got,err)}
+ }
 }

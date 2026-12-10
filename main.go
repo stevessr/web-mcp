@@ -32,6 +32,7 @@ func main(){
    defaultShell:=ui.NewSignal(preferences.Shell)
    persistentMode:=ui.NewSignal("off")
    if preferences.Persistent{persistentMode.Set("on")}
+   activeShell:=ui.NewSignal("No active shell configuration")
    prefStatus:=ui.NewSignal("Shell settings apply on the next local server start")
    if prefErr!=nil{prefStatus.Set("Settings load failed: "+prefErr.Error())}
    dir:=ui.NewSignal("")
@@ -88,6 +89,7 @@ func main(){
      prefStatus.Set("Saved. Stop and restart local MCP to apply.")
     })
     ui.Text(prefStatus)
+    ui.Text(activeShell)
     ui.Button("Reset retained shell").OnClick(func(){
      if srv==nil{prefStatus.Set("No local server running");return}
      if srv.Engine.ResetShell(){prefStatus.Set("Retained shell cleared")}else{prefStatus.Set("Shell busy; stop the service to cancel")}
@@ -99,6 +101,8 @@ func main(){
      var err error
      srv,err=server.StartWithSettings(dir.Peek(),preferences);if err!=nil{status.Set(err.Error());return}
      status.Set("Local server running");address.Set(srv.URL);token.Set(srv.Token)
+     mode:="fresh process";if preferences.Persistent{mode="retained session"}
+     activeShell.Set("Active shell: "+preferences.Shell+" / "+mode)
     })
     ui.Text("Cloudflare Tunnel — optional; blank domain = temporary")
     ui.TextInput(domain).Placeholder("https://mcp.example.com (optional)")
@@ -116,7 +120,7 @@ func main(){
      if srv!=nil{address.Set(srv.URL);status.Set("Local server running")}
     })
     ui.Button("Stop all / revoke token").OnClick(func(){
-     stop();shown="";address.Set("");token.Set("");request.Set("No pending request");pendingStatus.Set("No pending request");status.Set("Stopped")
+     stop();activeShell.Set("No active shell configuration");shown="";address.Set("");token.Set("");request.Set("No pending request");pendingStatus.Set("No pending request");status.Set("Stopped")
     })
     ui.Text(status)
     ui.Text("Endpoint")

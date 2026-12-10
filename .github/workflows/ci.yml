@@ -17,7 +17,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: go mod tidy
+      - name: Resolve modules (retry transient network errors)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if go mod tidy; then exit 0; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
       - run: go vet ./internal/...
       - run: go test -count=1 -timeout=90s ./internal/...
       - run: go build -trimpath -o dist/web-mcp${{ runner.os == 'Windows' && '.exe' || '' }} .

@@ -3,6 +3,8 @@ package settings
 import (
  "encoding/json"
  "errors"
+ "io"
+ "strings"
  "os"
  "path/filepath"
  "runtime"
@@ -30,11 +32,21 @@ func path() (string,error) {
 
 func Load() (Settings,error) {
  p,err:=path();if err!=nil{return Default(),err}
- b,err:=os.ReadFile(p)
+ return loadFile(p)
+}
+
+func loadFile(p string)(Settings,error){
+ file,err:=os.Open(p)
  if errors.Is(err,os.ErrNotExist){return Default(),nil}
  if err!=nil{return Default(),err}
+ defer file.Close()
+ b,err:=io.ReadAll(io.LimitReader(file,16385));if err!=nil{return Default(),err}
+ if len(b)>16384{return Default(),errors.New("settings file too large")}
  var s Settings
- if err=json.Unmarshal(b,&s);err!=nil{return Default(),err}
+ dec:=json.NewDecoder(strings.NewReader(string(b)))
+ dec.DisallowUnknownFields()
+ if err=dec.Decode(&s);err!=nil{return Default(),err}
+ if err=dec.Decode(new(any));err!=io.EOF{return Default(),errors.New("unexpected trailing settings data")}
  if err=s.Validate();err!=nil{return Default(),err}
  return s,nil
 }
@@ -42,11 +54,17 @@ func Load() (Settings,error) {
 func Save(s Settings) error {
  if err:=s.Validate();err!=nil{return err}
  p,err:=path();if err!=nil{return err}
- if err=os.MkdirAll(filepath.Dir(p),0700);err!=nil{return err}
+ return saveFile(p,s)
+}
+
+func saveFile(p string,s Settings)error{
+ if err:=s.Validate();err!=nil{return err}
+ if err:=os.MkdirAll(filepath.Dir(p),0700);err!=nil{return err}
  b,err:=json.MarshalIndent(s,"","  ");if err!=nil{return err}
  tmp,err:=os.CreateTemp(filepath.Dir(p),".settings-*");if err!=nil{return err}
  defer os.Remove(tmp.Name())
  if _,err=tmp.Write(b);err!=nil{tmp.Close();return err}
+ if err=tmp.Sync();err!=nil{tmp.Close();return err}
  if err=tmp.Close();err!=nil{return err}
  return os.Rename(tmp.Name(),p)
 }

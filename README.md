@@ -27,7 +27,7 @@ The MCP endpoint is /mcp. Use Streamable HTTP with an Authorization: Bearer head
 
 ## Shell preferences
 
-Save the default shell and persistent mode in the local GUI. Defaults are pwsh on Windows and sh elsewhere, and persistence is off. Settings are stored in the user configuration directory, not in the repository, and apply when the local server next starts. A client may override the shell; when persistence is enabled locally, it may request a fresh process using persistent=false.
+Save the default shell and persistent mode in the local GUI. Defaults are pwsh on Windows and sh elsewhere, and persistence is off. Settings are stored in the user configuration directory, not in the repository, and apply when the local server next starts. The GUI displays the active configuration separately from saved preferences. Invalid or oversized settings fall back to platform defaults with persistence off. A client may override the shell; when persistence is enabled locally, it may request a fresh process using persistent=false.
 
 Persistent mode retains one shell process in memory (working directory, variables and functions), with combined stdout/stderr. The local Reset retained shell button destroys an idle retained process without stopping the server. Switching shell, a command timeout, a protocol error, two minutes of inactivity, or server shutdown destroys the retained session. It does not survive app restart and does not replay commands. It is intended for noninteractive commands; terminal input, background jobs and commands that replace/exit the shell are unsupported. Every command still requires separate approval. This is not a sandbox; child-process-tree cleanup is not yet guaranteed.
 
