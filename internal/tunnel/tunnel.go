@@ -42,6 +42,7 @@ func Start(publicURL,config,name string)(*Tunnel,error){
  go func(){
   defer close(t.done)
   scanner:=bufio.NewScanner(stderr)
+  scanner.Buffer(make([]byte,4096),1<<20)
   for scanner.Scan(){
    line:=scanner.Text()
    t.mu.Lock()
@@ -52,6 +53,7 @@ func Start(publicURL,config,name string)(*Tunnel,error){
    }
    t.mu.Unlock()
   }
+  if scanner.Err()!=nil {cancel()}
   err:=cmd.Wait()
   t.mu.Lock();defer t.mu.Unlock()
   t.address=""
@@ -61,3 +63,5 @@ func Start(publicURL,config,name string)(*Tunnel,error){
 }
 func(t *Tunnel) Status()(string,string){t.mu.Lock();defer t.mu.Unlock();return t.address,t.state}
 func(t *Tunnel) Stop(){t.cancel();<-t.done}
+
+func(t *Tunnel) Running()bool{select{case <-t.done:return false;default:return true}}
