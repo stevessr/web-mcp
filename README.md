@@ -1,3 +1,36 @@
 # Web-MCP
 
-A Go desktop-controlled MCP execution environment for a user's own machine. Remote operations require local authorization. See the implementation branch for development.
+Go + MyGo native desktop console for using your own computer as an MCP execution environment.
+
+**This is a supervised host runtime, not a virtual machine.** Start with a dedicated low-privilege account or an actual disposable VM. Commands run with that account's permissions; workspace confinement applies to direct file tools only. Never expose an unattended host with arbitrary command execution.
+
+## Run
+
+Requires Go 1.27.3+, MyGo platform prerequisites (GTK4 on Linux), and optional cloudflared, PowerShell 7, Bash, Fish, Node.js or Bun. MoeJS is embedded.
+
+    go mod tidy
+    go run .
+
+Start the local service from the desktop console, choose a dedicated workspace and copy the endpoint and newly generated bearer token. The tunnel is separately opt-in. Leave the domain blank for a Quick Tunnel; for a named tunnel supply the HTTPS public origin, local cloudflared config path and tunnel name. Configure its ingress in Cloudflare to point to http://127.0.0.1:8765. Use Cloudflare Access for a named tunnel when available. The supplied domain does not provision DNS.
+
+The MCP endpoint is /mcp. Use Streamable HTTP with an Authorization: Bearer header. Quick Tunnel does not support SSE, so this server uses stateless JSON responses. Clients must support custom HTTP headers; OAuth discovery is not implemented.
+
+## Tools
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| sh | command, shell? | Windows default pwsh, Unix sh; explicit pwsh/bash/fish/sh |
+| exec | program, args? | Installed executable, argv without implicit shell |
+| read | path | Relative regular file, bounded text output |
+| write | path, content | Creates a new file exclusively; no overwrite yet |
+| node | code, runtime? | node/bun/moejs; default moejs; embedded JS completion value |
+
+Every call queues an exact request for local approval. Refresh the pending request, inspect the complete JSON and approve or deny once. Approval expires after 45 seconds; execution is bounded to 30 seconds. Only one request is active at a time. Outputs are limited to 64 KiB per stream. The approval JSON is limited to 4 KiB. MoeJS runs without Node APIs, with a 32 MiB JS allocation budget. Node/Bun use installed executables.
+
+The service listens only on loopback, authenticates every request, rejects browser origins, and stops/revokes its ephemeral token on local shutdown. Stopping the server cancels active requests; child-process trees may survive on some OSes and need stronger OS-specific containment before production. Do not run as administrator/root. No credentials should be stored in the repository.
+
+## Development
+
+MVP: native desktop control, five typed tools, JSON transport, temporary/named tunnel lifecycle. Next: automated GUI refresh, better approval detail scrolling, tests on real platforms, OS job/process-group isolation, safe editing, binary file transfer and packaging. No OAuth yet.
+
+References: https://mygo.run/docs ; https://github.com/modelcontextprotocol/go-sdk ; https://developers.cloudflare.com/tunnel/ ; https://github.com/MoeForge/moejs

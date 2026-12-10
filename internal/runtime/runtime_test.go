@@ -1,0 +1,30 @@
+package runtime
+
+import(
+ "context"
+ "os"
+ "path/filepath"
+ "testing"
+ "time"
+)
+
+func TestGateDenial(t *testing.T){
+ var g Gate
+ called:=false
+ done:=make(chan error,1)
+ go func(){_,err:=g.Approve(context.Background(),"test",struct{}{},func(context.Context)(Result,error){called=true;return Result{},nil});done<-err}()
+ deadline:=time.Now().Add(time.Second)
+ for{
+  id,_:=g.Snapshot()
+  if id!=""{if g.Decide("wrong",true){t.Fatal("stale id accepted")};g.Decide(id,false);break}
+  if time.Now().After(deadline){t.Fatal("no pending request")}
+  time.Sleep(time.Millisecond)
+ }
+ if err:=<-done;err==nil||called{t.Fatal("denied action ran")}
+}
+
+func TestPathTraversal(t *testing.T){
+ e,err:=Open(t.TempDir());if err!=nil{t.Fatal(err)};defer e.Root.Close()
+ if _,err=e.Read(context.Background(),ReadArgs{Path:"../outside"});err==nil{t.Fatal("traversal accepted")}
+ if _,err=e.Write(context.Background(),WriteArgs{Path:filepath.Join(os.TempDir(),"x")});err==nil{t.Fatal("absolute path accepted")}
+}
