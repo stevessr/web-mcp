@@ -115,6 +115,8 @@ func TestPersistentShell(t *testing.T){
  if out,err:=run("printf '%s' \"$WM_TEST\"",nil);err!=nil||out.Output!="hello"{t.Fatalf("retain: %+v %v",out,err)}
  fresh:=false
  if out,err:=run("printf '%s' \"$WM_TEST\"", &fresh);err!=nil||out.Output!=""{t.Fatalf("fresh: %+v %v",out,err)}
+ if !e.ResetShell(){t.Fatal("reset failed")}
+ if out,err:=run("printf '%s' \"$WM_TEST\"",nil);err!=nil||out.Output!=""{t.Fatalf("reset: %+v %v",out,err)}
 }
 
 func TestPersistentDisabled(t *testing.T){

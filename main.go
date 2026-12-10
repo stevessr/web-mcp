@@ -88,6 +88,10 @@ func main(){
      prefStatus.Set("Saved. Stop and restart local MCP to apply.")
     })
     ui.Text(prefStatus)
+    ui.Button("Reset retained shell").OnClick(func(){
+     if srv==nil{prefStatus.Set("No local server running");return}
+     if srv.Engine.ResetShell(){prefStatus.Set("Retained shell cleared")}else{prefStatus.Set("Shell busy; stop the service to cancel")}
+    })
     ui.TextInput(dir).Placeholder("Absolute workspace directory")
     ui.PrimaryButton("Start local MCP").OnClick(func(){
      if srv!=nil{return}

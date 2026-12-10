@@ -137,6 +137,8 @@ func (e *Engine) Shell(ctx context.Context,a ShellArgs)(Result,error){
  })
 }
 
+func(e *Engine) ResetShell()bool{return e.sessions.reset()}
+
 func(e *Engine) Close()error{e.sessions.close();return e.Root.Close()}
 
 func (e *Engine) Exec(ctx context.Context,a ExecArgs)(Result,error){

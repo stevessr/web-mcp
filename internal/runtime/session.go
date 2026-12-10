@@ -153,3 +153,11 @@ func(p *sessions) run(ctx context.Context,dir,shell,source string)(Result,error)
  })
  return out,nil
 }
+
+func(p *sessions) reset()bool{
+ if !p.mu.TryLock(){return false}
+ defer p.mu.Unlock()
+ if p.closed{return false}
+ p.resetLocked()
+ return true
+}
