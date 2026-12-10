@@ -3,6 +3,8 @@ package runtime
 import(
  "context"
  "os"
+ "os/exec"
+ "github.com/stevessr/web-mcp/internal/settings"
  "path/filepath"
  "testing"
  "time"
@@ -100,4 +102,23 @@ func TestOutputLimit(t *testing.T){
  p:=make([]byte,MaxOutput+10)
  n,err:=output.Write(p)
  if n!=len(p)||err!=nil||output.buf.Len()!=MaxOutput||!output.truncated{t.Fatal("output limit not enforced")}
+}
+
+func TestPersistentShell(t *testing.T){
+ if _,err:=exec.LookPath("sh");err!=nil{t.Skip("sh unavailable")}
+ e,err:=OpenWithSettings(t.TempDir(),settings.Settings{Shell:"sh",Persistent:true});if err!=nil{t.Fatal(err)}
+ defer e.Close()
+ run:=func(command string,persistent *bool)(Result,error){
+  return approved(t,e,func(ctx context.Context)(Result,error){return e.Shell(ctx,ShellArgs{Command:command,Persistent:persistent})})
+ }
+ if out,err:=run("WM_TEST=hello",nil);err!=nil||out.ExitCode!=0{t.Fatalf("assign: %+v %v",out,err)}
+ if out,err:=run("printf '%s' \"$WM_TEST\"",nil);err!=nil||out.Output!="hello"{t.Fatalf("retain: %+v %v",out,err)}
+ fresh:=false
+ if out,err:=run("printf '%s' \"$WM_TEST\"", &fresh);err!=nil||out.Output!=""{t.Fatalf("fresh: %+v %v",out,err)}
+}
+
+func TestPersistentDisabled(t *testing.T){
+ e,err:=Open(t.TempDir());if err!=nil{t.Fatal(err)};defer e.Close()
+ yes:=true
+ if _,err=e.Shell(context.Background(),ShellArgs{Command:"ignored",Persistent:&yes});err==nil{t.Fatal("persistent shell accepted without local opt-in")}
 }

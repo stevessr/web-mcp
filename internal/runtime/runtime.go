@@ -12,12 +12,12 @@ import (
  "os"
  "os/exec"
  "path/filepath"
- goruntime "runtime"
  "strings"
  "sync"
  "time"
 
  "github.com/MoeForge/moejs"
+ "github.com/stevessr/web-mcp/internal/settings"
 )
 
 const MaxInput = 4096
@@ -84,6 +84,7 @@ type Result struct {
 type ShellArgs struct {
  Command string `json:"command" jsonschema:"Shell source; local confirmation required"`
  Shell string `json:"shell,omitempty" jsonschema:"pwsh, bash, fish, or sh"`
+ Persistent *bool `json:"persistent,omitempty" jsonschema:"Use retained shell when locally enabled; false always requests a fresh process"`
 }
 type ExecArgs struct {
  Program string `json:"program" jsonschema:"Executable name from the locally installed PATH"`
@@ -103,26 +104,40 @@ type Engine struct {
  Root *os.Root
  Dir string
  Gate Gate
+ options settings.Settings
+ sessions sessions
 }
 
-func Open(dir string) (*Engine,error) {
+func Open(dir string) (*Engine,error) {return OpenWithSettings(dir,settings.Default())}
+
+func OpenWithSettings(dir string,options settings.Settings) (*Engine,error) {
+ if err:=options.Validate();err!=nil{return nil,err}
  absolute,err:=filepath.Abs(dir)
  if err!=nil{return nil,err}
  root,err:=os.OpenRoot(absolute)
  if err!=nil{return nil,err}
- return &Engine{Root:root,Dir:absolute},nil
+ return &Engine{Root:root,Dir:absolute,options:options},nil
 }
 
 func (e *Engine) Shell(ctx context.Context,a ShellArgs)(Result,error){
- if a.Shell=="" {if goruntime.GOOS=="windows" {a.Shell="pwsh"} else {a.Shell="sh"}}
+ if a.Shell=="" {a.Shell=e.options.Shell}
+ persistent:=e.options.Persistent
+ if a.Persistent!=nil{persistent=*a.Persistent}
+ if persistent&&!e.options.Persistent{return Result{},errors.New("persistent shell is not enabled by the local operator")}
+ a.Persistent=&persistent
  var args []string
  switch a.Shell {
  case "pwsh":args=[]string{"-NoLogo","-NoProfile","-NonInteractive","-Command",a.Command}
  case "bash","fish","sh":args=[]string{"-c",a.Command}
  default:return Result{},errors.New("unsupported shell")
  }
- return e.Gate.Approve(ctx,"sh",a,func(ctx context.Context)(Result,error){return e.run(ctx,a.Shell,args)})
+ return e.Gate.Approve(ctx,"sh",a,func(ctx context.Context)(Result,error){
+  if persistent{return e.sessions.run(ctx,e.Dir,a.Shell,a.Command)}
+  return e.run(ctx,a.Shell,args)
+ })
 }
+
+func(e *Engine) Close()error{e.sessions.close();return e.Root.Close()}
 
 func (e *Engine) Exec(ctx context.Context,a ExecArgs)(Result,error){
  if a.Program=="" || strings.ContainsAny(a.Program,"/\\:") {return Result{},errors.New("use a program name on the local PATH")}
@@ -186,11 +201,7 @@ func (e *Engine) run(ctx context.Context,program string,args []string)(Result,er
  cmd:=exec.CommandContext(ctx,binary,args...)
  cmd.Dir=e.Dir
  cmd.WaitDelay=2*time.Second
- // Do not expose the parent environment (API keys, tunnel credentials, etc.).
- for _,name:=range []string{"PATH","SystemRoot","WINDIR","TEMP","TMP","TMPDIR","LANG","LC_ALL"}{
-  if value,ok:=os.LookupEnv(name);ok{cmd.Env=append(cmd.Env,name+"="+value)}
- }
- if cmd.Env==nil{cmd.Env=[]string{}}
+ cmd.Env=cleanEnvironment()
  var stdout,stderr capped
  cmd.Stdout=&stdout;cmd.Stderr=&stderr
  err=cmd.Run()
@@ -200,4 +211,12 @@ func (e *Engine) run(ctx context.Context,program string,args []string)(Result,er
  var exit *exec.ExitError
  if err!=nil && !errors.As(err,&exit){return result,err}
  return result,nil
+}
+
+func cleanEnvironment()[]string{
+ env:=[]string{}
+ for _,name:=range []string{"PATH","SystemRoot","WINDIR","TEMP","TMP","TMPDIR","LANG","LC_ALL"}{
+  if value,ok:=os.LookupEnv(name);ok{env=append(env,name+"="+value)}
+ }
+ return env
 }

@@ -13,6 +13,7 @@ import (
 
  "github.com/modelcontextprotocol/go-sdk/mcp"
  agent "github.com/stevessr/web-mcp/internal/runtime"
+ "github.com/stevessr/web-mcp/internal/settings"
 )
 
 type Server struct {
@@ -48,12 +49,16 @@ func auth(token string,next http.Handler)http.Handler{
 
 func Start(dir string)(*Server,error){return start(dir,"127.0.0.1:8765")}
 
-func start(dir,listen string)(*Server,error){
- e,err:=agent.Open(dir);if err!=nil{return nil,err}
+func StartWithSettings(dir string,options settings.Settings)(*Server,error){return startWithSettings(dir,"127.0.0.1:8765",options)}
+
+func start(dir,listen string)(*Server,error){return startWithSettings(dir,listen,settings.Default())}
+
+func startWithSettings(dir,listen string,options settings.Settings)(*Server,error){
+ e,err:=agent.OpenWithSettings(dir,options);if err!=nil{return nil,err}
  ln,err:=net.Listen("tcp",listen)
- if err!=nil{e.Root.Close();return nil,err}
+ if err!=nil{e.Close();return nil,err}
  var raw [32]byte
- if _,err=rand.Read(raw[:]);err!=nil{ln.Close();e.Root.Close();return nil,err}
+ if _,err=rand.Read(raw[:]);err!=nil{ln.Close();e.Close();return nil,err}
  token:=hex.EncodeToString(raw[:])
  m:=mcp.NewServer(&mcp.Implementation{Name:"web-mcp",Version:"0.1.0"},nil)
  register(m,"sh","Run shell source after local operator approval",e.Shell)
@@ -74,6 +79,6 @@ func(s *Server) Stop(){s.stopOnce.Do(func(){
  ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second);defer cancel()
  if s.http.Shutdown(ctx)!=nil{_ = s.http.Close()}
  <-s.done
- _ = s.Engine.Root.Close()
+ _ = s.Engine.Close()
  })
 }

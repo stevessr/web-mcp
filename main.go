@@ -7,6 +7,7 @@ import(
  "sync"
 
  "github.com/stevessr/web-mcp/internal/diagnostics"
+ "github.com/stevessr/web-mcp/internal/settings"
 
  "github.com/egoist/mygo"
  s "github.com/egoist/mygo/style"
@@ -27,6 +28,12 @@ func main(){
  mygo.App.OnWillQuit(func(_ *mygo.QuitEvent){endRefresh();stop()})
  mygo.App.WhenReady(func(){
   mygo.NewWindow(mygo.WindowOptions{Title:"Web-MCP",Content:ui.View(func(){
+   preferences,prefErr:=settings.Load()
+   defaultShell:=ui.NewSignal(preferences.Shell)
+   persistentMode:=ui.NewSignal("off")
+   if preferences.Persistent{persistentMode.Set("on")}
+   prefStatus:=ui.NewSignal("Shell settings apply on the next local server start")
+   if prefErr!=nil{prefStatus.Set("Settings load failed: "+prefErr.Error())}
    dir:=ui.NewSignal("")
    domain:=ui.NewSignal("")
    config:=ui.NewSignal("")
@@ -69,12 +76,24 @@ func main(){
     ui.Text("Runtime availability")
     ui.Text(dependencies)
     ui.Button("Rescan installed runtimes").OnClick(func(){dependencies.Set(diagnostics.Report())})
+    ui.Text("Default shell (saved locally)")
+    ui.TextInput(defaultShell).Placeholder("pwsh / bash / fish / sh")
+    ui.Text("Retain approved shell state (on/off; off recommended)")
+    ui.TextInput(persistentMode).Placeholder("on / off")
+    ui.Button("Save shell preferences").OnClick(func(){
+     if persistentMode.Peek()!="on"&&persistentMode.Peek()!="off"{prefStatus.Set("Mode must be on or off");return}
+     next:=settings.Settings{Shell:defaultShell.Peek(),Persistent:persistentMode.Peek()=="on"}
+     if err:=settings.Save(next);err!=nil{prefStatus.Set(err.Error());return}
+     preferences=next
+     prefStatus.Set("Saved. Stop and restart local MCP to apply.")
+    })
+    ui.Text(prefStatus)
     ui.TextInput(dir).Placeholder("Absolute workspace directory")
     ui.PrimaryButton("Start local MCP").OnClick(func(){
      if srv!=nil{return}
      if dir.Peek()==""{status.Set("Choose a workspace first");return}
      var err error
-     srv,err=server.Start(dir.Peek());if err!=nil{status.Set(err.Error());return}
+     srv,err=server.StartWithSettings(dir.Peek(),preferences);if err!=nil{status.Set(err.Error());return}
      status.Set("Local server running");address.Set(srv.URL);token.Set(srv.Token)
     })
     ui.Text("Cloudflare Tunnel — optional; blank domain = temporary")
