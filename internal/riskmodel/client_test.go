@@ -131,8 +131,8 @@ func TestPinnedOfflineWorker(t *testing.T) {
 	if os.Getenv("WEB_MCP_TEST_LOCAL_WEIGHTS") != "1" {
 		t.Skip("requires optional pinned model assets and Python environment")
 	}
-	c := FromEnvironment()
-	if c == nil {
+	c, err := FromEnvironment()
+	if err != nil {
 		t.Fatal("model environment not configured")
 	}
 	defer c.Close()
@@ -160,8 +160,8 @@ func TestProbeCannotLaunchPython(t *testing.T) {
 	d := t.TempDir()
 	t.Setenv("WEB_MCP_MODEL_PYTHON", d+"/not-installed")
 	t.Setenv("WEB_MCP_MODEL_DIR", d)
-	c := FromEnvironment()
-	if c == nil {
+	c, err := FromEnvironment()
+	if err != nil {
 		t.Fatal("test paths were not recognized")
 	}
 	defer c.Close()
@@ -180,8 +180,8 @@ func TestPinnedWorkerInstallationErrors(t *testing.T) {
 	t.Setenv("WEB_MCP_MODEL_DIR", d+"/absent")
 	run := func(want error) {
 		t.Helper()
-		c := FromEnvironment()
-		if c == nil {
+		c, err := FromEnvironment()
+		if err != nil {
 			t.Fatal("expected configured model")
 		}
 		defer c.Close()

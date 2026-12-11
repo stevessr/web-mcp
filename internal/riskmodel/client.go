@@ -22,13 +22,16 @@ const MaxText = 4224
 
 // Fixed error classes, never stderr, paths or request details from the worker.
 var (
-	ErrInterpreter  = errors.New("could not launch offline reviewer Python")
-	ErrDependencies = errors.New("offline reviewer Python dependencies unavailable")
-	ErrAssetMissing = errors.New("offline reviewer assets missing")
-	ErrAssetInvalid = errors.New("offline reviewer assets unreadable or incorrect")
-	ErrModelLoad    = errors.New("offline reviewer model initialization failed")
-	ErrInference    = errors.New("offline reviewer inference failed")
-	ErrProtocol     = errors.New("offline reviewer did not respond as expected")
+	ErrNotConfigured = errors.New("offline reviewer environment is unset")
+	ErrPythonPath    = errors.New("WEB_MCP_MODEL_PYTHON must be an absolute path")
+	ErrModelDir      = errors.New("WEB_MCP_MODEL_DIR must be an absolute path")
+	ErrInterpreter   = errors.New("could not launch offline reviewer Python")
+	ErrDependencies  = errors.New("offline reviewer Python dependencies unavailable")
+	ErrAssetMissing  = errors.New("offline reviewer assets missing")
+	ErrAssetInvalid  = errors.New("offline reviewer assets unreadable or incorrect")
+	ErrModelLoad     = errors.New("offline reviewer model initialization failed")
+	ErrInference     = errors.New("offline reviewer inference failed")
+	ErrProtocol      = errors.New("offline reviewer did not respond as expected")
 )
 
 type Client struct {
@@ -44,12 +47,17 @@ type process struct {
 	out *bufio.Reader
 }
 
-// FromEnvironment returns nil unless the desktop operator explicitly supplies
+// FromEnvironment returns a configuration error unless the desktop operator explicitly supplies
 // two absolute paths. No paths or configuration come from an MCP request.
-func FromEnvironment() *Client {
+func FromEnvironment() (*Client, error) {
 	python, dir := os.Getenv("WEB_MCP_MODEL_PYTHON"), os.Getenv("WEB_MCP_MODEL_DIR")
-	if !filepath.IsAbs(python) || !filepath.IsAbs(dir) {
-		return nil
+	switch {
+	case python == "" && dir == "":
+		return nil, ErrNotConfigured
+	case !filepath.IsAbs(python):
+		return nil, ErrPythonPath
+	case !filepath.IsAbs(dir):
+		return nil, ErrModelDir
 	}
 	return &Client{launch: func() *exec.Cmd {
 		cmd := exec.Command(python, "-I", "-u", "-c", worker, dir)
@@ -62,7 +70,7 @@ func FromEnvironment() *Client {
 		}
 		cmd.Stderr = io.Discard
 		return cmd
-	}}
+	}}, nil
 }
 
 func (c *Client) start() error {
