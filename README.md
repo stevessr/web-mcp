@@ -29,6 +29,14 @@ The MCP endpoint is /mcp. Use Streamable HTTP with an Authorization: Bearer head
 | write | path, content | Creates a new file exclusively; no overwrite yet |
 | node | code, runtime? | node/bun/moejs; default moejs; embedded JS completion value |
 
+## Saved connection settings
+
+The workspace folder and named-tunnel fields are stored in the local user
+configuration file. Successful service or tunnel starts remember the fields
+they used. **Save connection settings** saves both without starting either.
+Restarting restores the form only; the service and tunnel stay stopped. The
+generated bearer token is never stored. Tool calls still need local approval.
+
 ## Shell preferences
 
 Save the default shell and persistent mode in the local GUI. Defaults are pwsh on Windows and sh elsewhere, and persistence is off. Settings are stored in the user configuration directory, not in the repository, and apply when the local server next starts. The GUI displays the active configuration separately from saved preferences and shows whether the retained shell is absent, busy or approaching its idle expiry. Idle timeout can be configured locally. Invalid or oversized settings fall back to platform defaults with persistence off. A client may override the shell; when persistence is enabled locally, it may request a fresh process using persistent=false.

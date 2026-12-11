@@ -20,9 +20,10 @@ type console struct {
 	tun           *tunnel.Tunnel
 	shown         string
 	pickWorkspace func()
+	writeSettings func(settings.Settings) error
 
 	dir, domain, config, tunnelName                                  *ui.Signal[string]
-	status, publicStatus, address, token                             *ui.Signal[string]
+	status, publicStatus, address, token, connectionStatus           *ui.Signal[string]
 	request, pending, activity                                       *ui.Signal[string]
 	shell, idle, activeShell, shellStatus, prefStatus, runtimes      *ui.Signal[string]
 	running, tunnelRunning, waiting, reviewed, showToken, persistent *ui.Signal[bool]
@@ -36,10 +37,12 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 		prefStatus = t("读取设置失败：", "Could not load settings: ") + loadErr.Error()
 	}
 	return &console{
-		lang: lang, prefs: prefs,
-		dir: signal(""), domain: signal(""), config: signal(""), tunnelName: signal(""),
-		status:       signal(t("本机服务未启动", "Local service stopped")),
-		publicStatus: signal(lang.tunnelStatus("Stopped")), address: signal(""), token: signal(""),
+		lang: lang, prefs: prefs, writeSettings: settings.Save,
+		dir: signal(prefs.Workspace), domain: signal(prefs.TunnelDomain),
+		config: signal(prefs.TunnelConfig), tunnelName: signal(prefs.TunnelName),
+		connectionStatus: signal(""),
+		status:           signal(t("本机服务未启动", "Local service stopped")),
+		publicStatus:     signal(lang.tunnelStatus("Stopped")), address: signal(""), token: signal(""),
 		request: signal(""), pending: signal(t("暂无待审批请求", "No pending request")),
 		activity: signal(lang.activity(nil)), shell: signal(prefs.Shell),
 		idle:        signal(strconv.Itoa(int(prefs.IdleTimeout().Seconds()))),
@@ -99,6 +102,28 @@ func (c *console) refresh() {
 	}
 }
 
+func (c *console) rememberConnection(workspace, tunnelFields bool) {
+	t := c.lang.text
+	next := c.prefs
+	if workspace {
+		next.Workspace = strings.TrimSpace(c.dir.Peek())
+	}
+	if tunnelFields {
+		next.TunnelDomain = strings.TrimSpace(c.domain.Peek())
+		next.TunnelConfig = strings.TrimSpace(c.config.Peek())
+		next.TunnelName = strings.TrimSpace(c.tunnelName.Peek())
+	}
+	if next == c.prefs {
+		return
+	}
+	if err := c.writeSettings(next); err != nil {
+		c.connectionStatus.Set(t("连接设置未保存：", "Connection settings not saved: ") + err.Error())
+		return
+	}
+	c.prefs = next
+	c.connectionStatus.Set(t("已保存在本机，下次启动会自动填入。", "Saved locally and restored next time."))
+}
+
 func (c *console) startLocal() {
 	t := c.lang.text
 	if c.srv != nil {
@@ -115,6 +140,7 @@ func (c *console) startLocal() {
 		return
 	}
 	c.srv = srv
+	c.rememberConnection(true, false)
 	c.running.Set(true)
 	c.address.Set(srv.URL)
 	c.token.Set(srv.Token)
@@ -158,8 +184,11 @@ func (c *console) savePrefs() {
 		c.prefStatus.Set(t("空闲超时须为 30–120 秒。", "Idle timeout must be 30–120 seconds."))
 		return
 	}
-	prefs := settings.Settings{Shell: c.shell.Peek(), Persistent: c.persistent.Peek(), IdleSeconds: seconds}
-	if err := settings.Save(prefs); err != nil {
+	prefs := c.prefs
+	prefs.Shell = c.shell.Peek()
+	prefs.Persistent = c.persistent.Peek()
+	prefs.IdleSeconds = seconds
+	if err := c.writeSettings(prefs); err != nil {
 		c.prefStatus.Set(t("保存设置失败：", "Could not save settings: ") + err.Error())
 		return
 	}
@@ -177,6 +206,7 @@ func (c *console) startTunnel() {
 		return
 	}
 	c.tun = tun
+	c.rememberConnection(false, true)
 	c.tunnelRunning.Set(true)
 	c.refresh()
 }
@@ -287,6 +317,8 @@ func (c *console) connection() {
 		field(t("公网域名（留空使用临时隧道）", "Public origin (blank for a temporary tunnel)"), c.domain, "https://mcp.example.com")
 		field(t("命名隧道配置文件", "Named tunnel config file"), c.config, t("本地配置文件路径", "Local config file path"))
 		field(t("命名隧道名称或 UUID", "Named tunnel name or UUID"), c.tunnelName, "")
+		ui.Button(t("保存连接设置", "Save connection settings")).OnClick(func() { c.rememberConnection(true, true) })
+		ui.Text(c.connectionStatus).Style(s.Width(s.Fill))
 		ui.Text(c.publicStatus).Style(s.Width(s.Fill))
 		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 			ui.Button(t("启动隧道", "Start tunnel")).Disabled(func() bool { return !c.running.Get() || c.tunnelRunning.Get() }).OnClick(c.startTunnel)

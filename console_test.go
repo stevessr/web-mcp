@@ -62,3 +62,31 @@ func TestConsoleLocalizesStatesWithoutChangingIdentifiers(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestConsoleRestoresConnectionSettingsWithoutStarting(t *testing.T) {
+	prefs := settings.Settings{
+		Shell: "sh", Workspace: t.TempDir(),
+		TunnelDomain: "https://mcp.example.invalid", TunnelConfig: "named.yml", TunnelName: "dev",
+	}
+	c := newConsole("", prefs, nil)
+	if c.dir.Peek() != prefs.Workspace || c.domain.Peek() != prefs.TunnelDomain ||
+		c.config.Peek() != prefs.TunnelConfig || c.tunnelName.Peek() != prefs.TunnelName {
+		t.Fatal("saved connection form was not restored")
+	}
+	if c.running.Peek() || c.tunnelRunning.Peek() || c.token.Peek() != "" || c.reviewed.Peek() {
+		t.Fatal("restoring settings started a service, issued a token or enabled approval")
+	}
+
+	var disk settings.Settings
+	c.writeSettings = func(next settings.Settings) error { disk = next; return nil }
+	c.dir.Set(t.TempDir())
+	c.rememberConnection(true, false)
+	if disk.Workspace != c.dir.Peek() || disk.TunnelName != "dev" || disk.Shell != "sh" {
+		t.Fatalf("workspace save overwrote unrelated preferences: %+v", disk)
+	}
+	c.shell.Set("fish")
+	c.savePrefs()
+	if disk.Shell != "fish" || disk.Workspace != c.dir.Peek() || disk.TunnelName != "dev" {
+		t.Fatalf("Shell save overwrote connection settings: %+v", disk)
+	}
+}
