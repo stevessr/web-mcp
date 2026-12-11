@@ -36,7 +36,12 @@ func startSession(dir,shell string)(*shellSession,error){
  switch shell{
  case "sh": args=[]string{"-s"}
  case "bash":args=[]string{"--noprofile","--norc","-s"}
- case "fish":args=[]string{"--no-config"}
+ case "fish":
+  // A noninteractive Fish script read from stdin may wait for EOF. Start
+  // an explicit record reader instead, with command stdin kept separate.
+  args=[]string{"--no-config","-c",`while builtin read --null --local __wm_source
+    eval "$__wm_source" </dev/null
+end`}
  case "pwsh":args=[]string{"-NoLogo","-NoProfile","-NonInteractive","-Command","-"}
  default:return nil,errors.New("unsupported shell")
  }
@@ -81,13 +86,16 @@ func sessionLine(shell,source,marker string)string{
 }
 
 func(s *shellSession) run(ctx context.Context,source string)(Result,error){
+ if strings.IndexByte(source, 0) >= 0 {return Result{},errors.New("shell command contains NUL")}
  var raw [16]byte
  if _,err:=rand.Read(raw[:]);err!=nil{return Result{},err}
  marker:="__WEB_MCP_"+hex.EncodeToString(raw[:])+"_"
  type outcome struct{result Result;err error}
  done:=make(chan outcome,1)
  go func(){
-  if _,err:=io.WriteString(s.input,sessionLine(s.shell,source,marker));err!=nil{done<-outcome{err:err};return}
+  frame:=sessionLine(s.shell,source,marker)
+  if s.shell=="fish" {frame+="\x00"}
+  if _,err:=io.WriteString(s.input,frame);err!=nil{done<-outcome{err:err};return}
   var out capped
   for{
    line,err:=s.reader.ReadSlice('\n')

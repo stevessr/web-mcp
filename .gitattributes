@@ -1,0 +1,3 @@
+# Go module metadata is checked byte-for-byte by go mod tidy -diff.
+go.mod text eol=lf
+go.sum text eol=lf
