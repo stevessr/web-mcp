@@ -8,8 +8,12 @@ Go + MyGo native desktop console for using your own computer as an MCP execution
 
 Requires Go 1.27.3+, MyGo platform prerequisites (GTK4 on Linux), and optional cloudflared, PowerShell 7, Bash, Fish, Node.js or Bun. MoeJS is embedded.
 
-    go mod tidy
-    go run .
+    go build -mod=readonly .
+    go run -mod=readonly .
+
+The desktop UI defaults to Simplified Chinese. Run `WEB_MCP_LANG=en go run -mod=readonly .` on Linux/macOS (or set `$env:WEB_MCP_LANG = "en"` in PowerShell before starting) to use English.
+
+**中文快速开始：** 在「连接」选择专用工作目录并启动本机服务。复制 MCP 地址；需要令牌时勾选「显示令牌」。收到请求后进入「审批与活动」，先查看完整 JSON，再批准或拒绝。「设置」里可以选择 Shell、会话保留方式和空闲超时。只有主动启动 Cloudflare 隧道才会提供公网入口。
 
 Start the local service from the desktop console, choose a dedicated workspace and copy the endpoint and newly generated bearer token. The tunnel is separately opt-in and may be stopped/restarted without stopping the local MCP service. The GUI polls connection state twice per second and displays the current public URL, or the local URL if the tunnel has exited. It also shows which optional runtimes are available on PATH. Leave the domain blank for a Quick Tunnel; for a named tunnel supply the HTTPS public origin, local cloudflared config path and tunnel name. Configure its ingress in Cloudflare to point to http://127.0.0.1:8765. Set the named tunnel originRequest.httpHostHeader to 127.0.0.1:8765 to preserve the SDK's localhost protection. Use Cloudflare Access for a named tunnel when available. The supplied domain does not provision DNS.
 

@@ -21,16 +21,16 @@ jobs:
         shell: bash
         run: |
           for attempt in 1 2 3; do
-            if go mod tidy; then exit 0; fi
+            if go mod tidy -diff; then exit 0; fi
             if [ "$attempt" = 3 ]; then exit 1; fi
             sleep "$((attempt * 5))"
           done
-      - run: go vet ./internal/...
+      - run: go vet -mod=readonly ./...
       - name: Install Fish for Linux compatibility tests
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y fish
-      - run: go test -v -count=1 -timeout=90s ./internal/...
-      - run: go build -trimpath -o dist/web-mcp${{ runner.os == 'Windows' && '.exe' || '' }} .
+      - run: go test -mod=readonly -v -count=1 -timeout=90s ./...
+      - run: go build -mod=readonly -trimpath -o dist/web-mcp${{ runner.os == 'Windows' && '.exe' || '' }} .
       - uses: actions/upload-artifact@v4
         with:
           name: web-mcp-${{ runner.os }}-${{ runner.arch }}
