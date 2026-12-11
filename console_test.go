@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/stevessr/web-mcp/internal/runtime"
+	"github.com/stevessr/web-mcp/internal/server"
 	"github.com/stevessr/web-mcp/internal/settings"
 )
 
@@ -88,5 +90,171 @@ func TestConsoleRestoresConnectionSettingsWithoutStarting(t *testing.T) {
 	c.savePrefs()
 	if disk.Shell != "fish" || disk.Workspace != c.dir.Peek() || disk.TunnelName != "dev" {
 		t.Fatalf("Shell save overwrote connection settings: %+v", disk)
+	}
+}
+
+func TestConsoleReviewsAdviceWithExactRequest(t *testing.T) {
+	var c *console
+	screen := ui.NewTester(func() {
+		c = newConsole("", settings.Default(), nil)
+		c.render()
+	}, 760, 690)
+	defer screen.Close()
+	var e runtime.Engine
+	c.srv = &server.Server{Engine: &e}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.Gate.Approve(ctx, "read", runtime.ReadArgs{Path: "private/.env"}, func(context.Context) (runtime.Result, error) {
+			return runtime.Result{}, nil
+		})
+		done <- err
+	}()
+	for {
+		if _, ok := e.Gate.PendingReview(); ok {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("request did not reach review")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	c.refresh()
+	if c.reviewed.Peek() || c.advice.Peek() != "" {
+		t.Fatal("polling reviewed the request")
+	}
+	if err := screen.Click("审批与活动"); err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Click("查看待审批请求"); err != nil {
+		t.Fatal(err)
+	}
+	advice := c.lang.advice(runtime.AdviceSensitivePath)
+	if _, ok := screen.Find(advice); !ok {
+		t.Fatal("review did not display the local sensitive-path advice")
+	}
+	if !strings.Contains(c.request.Peek(), `"path": "private/.env"`) || strings.Contains(advice, "private/.env") {
+		t.Fatal("advice must be separate from exact request JSON")
+	}
+	if err := screen.Click("拒绝当前请求"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || err.Error() != "local operator denied request" {
+		t.Fatalf("expected explicit local denial, got %v", err)
+	}
+	if c.reviewed.Peek() || c.advice.Peek() != "" {
+		t.Fatal("decided request still showing advice")
+	}
+}
+
+type testModelReviewer struct {
+	in  chan string
+	out chan bool
+}
+
+func (m *testModelReviewer) Review(ctx context.Context, text string) (bool, error) {
+	select {
+	case m.in <- text:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	select {
+	case v := <-m.out:
+		return v, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+func (*testModelReviewer) Close()                      {}
+func (*testModelReviewer) Probe(context.Context) error { return nil }
+
+func TestConsoleExplicitModelReviewDoesNotDecide(t *testing.T) {
+	var c *console
+	screen := ui.NewTester(func() {
+		c = newConsole("", settings.Default(), nil)
+		c.render()
+	}, 760, 690)
+	defer screen.Close()
+	var e runtime.Engine
+	c.srv = &server.Server{Engine: &e}
+	m := &testModelReviewer{in: make(chan string, 1), out: make(chan bool, 1)}
+	c.model = m
+	c.modelConfigured.Set(true)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.Gate.Approve(ctx, "write", runtime.WriteArgs{Path: "notes.txt", Content: "demo"}, func(context.Context) (runtime.Result, error) {
+			return runtime.Result{}, nil
+		})
+		done <- err
+	}()
+	for {
+		if _, ok := e.Gate.PendingReview(); ok {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("no request")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	c.refresh()
+	for _, button := range []string{"审批与活动", "查看待审批请求"} {
+		if err := screen.Click(button); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-m.in:
+		t.Fatal("ordinary review ran the model automatically")
+	default:
+	}
+	if err := screen.Click("用离线模型复核"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case in := <-m.in:
+		r, _ := e.Gate.PendingReview()
+		if in != r.Detail {
+			t.Fatal("model received a different request")
+		}
+	case <-ctx.Done():
+		t.Fatal("no model job")
+	}
+	m.out <- true
+	for c.modelBusy.Peek() {
+		c.refresh()
+		select {
+		case <-ctx.Done():
+			t.Fatal("no model result")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if !strings.Contains(c.modelMessage.Peek(), "可能夹带") || !c.reviewed.Peek() {
+		t.Fatal("the warning should be shown without changing manual review")
+	}
+	if r, ok := e.Gate.PendingReview(); !ok || c.shown != r.ID {
+		t.Fatal("a model alert decided or replaced the request")
+	}
+	c.decide(false)
+	if <-done == nil || c.modelMessage.Peek() != "" {
+		t.Fatal("local denial did not clear model state")
+	}
+}
+
+func TestConsoleDropsResultForAnotherRequest(t *testing.T) {
+	c := newConsole("", settings.Default(), nil)
+	c.shown = "new"
+	old := make(chan modelResult, 1)
+	old <- modelResult{id: "old", warn: true}
+	c.modelDone = old
+	c.refreshModel("new")
+	if c.modelMessage.Peek() != "" {
+		t.Fatal("old warning displayed for another request")
 	}
 }

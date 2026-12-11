@@ -26,6 +26,11 @@ jobs:
             sleep "$((attempt * 5))"
           done
       - run: go vet -mod=readonly ./...
+      - name: Test optional model installer (offline)
+        if: runner.os == 'Linux'
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Install Fish for Linux compatibility tests
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y fish

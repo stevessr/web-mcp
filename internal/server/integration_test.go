@@ -10,6 +10,8 @@ import (
  "path/filepath"
  "testing"
  "time"
+
+ "github.com/stevessr/web-mcp/internal/runtime"
 )
 
 // Exercise the real HTTP server and JSON-RPC transport rather than a mock handler.
@@ -60,8 +62,11 @@ func TestMCPHTTP(t *testing.T) {
  }()
  deadline:=time.Now().Add(4*time.Second)
  for {
-  id,_:=s.Engine.Gate.Snapshot()
-  if id!=""{if !s.Engine.Gate.Decide(id,true){t.Fatal("approval rejected")};break}
+  if review,ok:=s.Engine.Gate.PendingReview();ok{
+   if review.Advice!=runtime.AdviceReadDisclosure{t.Fatalf("missing local read advice: %+v",review)}
+   if !s.Engine.Gate.Decide(review.ID,true){t.Fatal("approval rejected")}
+   break
+  }
   select{case out:=<-done:t.Fatalf("completed before approval: %+v",out);default:}
   if time.Now().After(deadline){t.Fatal("request never reached gate")}
   time.Sleep(10*time.Millisecond)

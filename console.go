@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -14,17 +15,26 @@ import (
 )
 
 type console struct {
-	lang          consoleLanguage
-	prefs         settings.Settings
-	srv           *server.Server
-	tun           *tunnel.Tunnel
-	shown         string
-	pickWorkspace func()
-	writeSettings func(settings.Settings) error
+	lang                       consoleLanguage
+	prefs                      settings.Settings
+	srv                        *server.Server
+	tun                        *tunnel.Tunnel
+	shown                      string
+	pickWorkspace              func()
+	writeSettings              func(settings.Settings) error
+	model                      localReviewer
+	modelCancel                context.CancelFunc
+	modelDone                  <-chan modelResult
+	modelSetupCancel           context.CancelFunc
+	modelSetupDone             <-chan error
+	modelSetupMessage          *ui.Signal[string]
+	modelSetupBusy             *ui.Signal[bool]
+	modelMessage               *ui.Signal[string]
+	modelBusy, modelConfigured *ui.Signal[bool]
 
 	dir, domain, config, tunnelName                                  *ui.Signal[string]
 	status, publicStatus, address, token, connectionStatus           *ui.Signal[string]
-	request, pending, activity                                       *ui.Signal[string]
+	request, advice, pending, activity                               *ui.Signal[string]
 	shell, idle, activeShell, shellStatus, prefStatus, runtimes      *ui.Signal[string]
 	running, tunnelRunning, waiting, reviewed, showToken, persistent *ui.Signal[bool]
 }
@@ -38,12 +48,14 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 	}
 	return &console{
 		lang: lang, prefs: prefs, writeSettings: settings.Save,
+		modelMessage: signal(""), modelBusy: ui.NewSignal(false), modelConfigured: ui.NewSignal(false),
+		modelSetupMessage: signal(""), modelSetupBusy: ui.NewSignal(false),
 		dir: signal(prefs.Workspace), domain: signal(prefs.TunnelDomain),
 		config: signal(prefs.TunnelConfig), tunnelName: signal(prefs.TunnelName),
 		connectionStatus: signal(""),
 		status:           signal(t("本机服务未启动", "Local service stopped")),
 		publicStatus:     signal(lang.tunnelStatus("Stopped")), address: signal(""), token: signal(""),
-		request: signal(""), pending: signal(t("暂无待审批请求", "No pending request")),
+		request: signal(""), advice: signal(""), pending: signal(t("暂无待审批请求", "No pending request")),
 		activity: signal(lang.activity(nil)), shell: signal(prefs.Shell),
 		idle:        signal(strconv.Itoa(int(prefs.IdleTimeout().Seconds()))),
 		activeShell: signal(t("无运行中的 Shell 配置", "No active shell configuration")),
@@ -55,6 +67,13 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 }
 
 func (c *console) close() {
+	c.clearModelReview()
+	c.clearModelSetup()
+	if c.model != nil {
+		c.model.Close()
+		c.model = nil
+	}
+	c.modelConfigured.Set(false)
 	if c.tun != nil {
 		c.tun.Stop()
 		c.tun = nil
@@ -66,6 +85,7 @@ func (c *console) close() {
 }
 
 func (c *console) refresh() {
+	c.refreshModelSetup()
 	if c.srv == nil {
 		return
 	}
@@ -76,9 +96,12 @@ func (c *console) refresh() {
 	if c.shown != "" && c.shown != id {
 		// Never rebind approval buttons to a different request during polling.
 		c.shown = ""
+		c.clearModelReview()
 		c.reviewed.Set(false)
+		c.advice.Set("")
 		c.request.Set(t("已查看的请求已结束或过期，请重新查看。", "The reviewed request ended or expired. Review again."))
 	}
+	c.refreshModel(id)
 	c.waiting.Set(id != "")
 	switch {
 	case id != "":
@@ -140,6 +163,7 @@ func (c *console) startLocal() {
 		return
 	}
 	c.srv = srv
+	c.configureModel()
 	c.rememberConnection(true, false)
 	c.running.Set(true)
 	c.address.Set(srv.URL)
@@ -158,6 +182,7 @@ func (c *console) stopAll() {
 	t := c.lang.text
 	previous := c.srv
 	c.close()
+	c.configureModel()
 	if previous != nil {
 		c.activity.Set(c.lang.activity(previous.Engine.Gate.History()))
 	}
@@ -165,6 +190,7 @@ func (c *console) stopAll() {
 	c.tunnelRunning.Set(false)
 	c.waiting.Set(false)
 	c.reviewed.Set(false)
+	c.advice.Set("")
 	c.shown = ""
 	c.address.Set("")
 	c.token.Set("")
@@ -227,15 +253,20 @@ func (c *console) review() {
 	if c.srv == nil {
 		return
 	}
-	id, detail := c.srv.Engine.Gate.Snapshot()
-	c.shown = id
-	c.reviewed.Set(id != "")
-	if id == "" {
+	review, ok := c.srv.Engine.Gate.PendingReview()
+	if review.ID != c.shown {
+		c.clearModelReview()
+	}
+	c.shown = review.ID
+	c.reviewed.Set(ok)
+	if !ok {
+		c.advice.Set("")
 		c.request.Set("")
 		c.refresh()
 		return
 	}
-	c.request.Set(detail) // exact tool and JSON, no translations or truncation
+	c.request.Set(review.Detail) // exact tool and JSON, no translations or truncation
+	c.advice.Set(c.lang.advice(review.Advice))
 }
 
 func (c *console) decide(allow bool) {
@@ -244,8 +275,10 @@ func (c *console) decide(allow bool) {
 	}
 	t := c.lang.text
 	ok := c.srv.Engine.Gate.Decide(c.shown, allow)
+	c.clearModelReview()
 	c.shown = ""
 	c.reviewed.Set(false)
+	c.advice.Set("")
 	switch {
 	case !ok:
 		c.request.Set(t("该请求已失效，请重新查看。", "The request is no longer active. Review again."))
@@ -331,8 +364,13 @@ func (c *console) approvals() {
 	t := c.lang.text
 	section(t("待审批请求", "Requests awaiting approval"), func() {
 		ui.Text(c.pending)
-		hint(t("先查看完整请求再决定。批准只对当前这条生效。", "Read the full request before deciding. Approval applies to the reviewed request only."))
+		hint(t("分类仅供参考，不会自动批准。请查看完整请求；批准仅对当前这条生效。", "The local classification is advisory, never automatic approval. Review the full request; approval applies only to that request."))
 		ui.Button(t("查看待审批请求", "Review pending request")).Disabled(func() bool { return !c.waiting.Get() }).OnClick(c.review)
+		ui.Text(c.advice).Style(s.Width(s.Fill))
+		ui.Button(t("用离线模型复核", "Check with offline model")).Disabled(func() bool {
+			return !c.modelConfigured.Get() || !c.reviewed.Get() || c.modelBusy.Get() || c.modelSetupBusy.Get()
+		}).OnClick(c.reviewWithModel)
+		ui.Text(c.modelMessage).Style(s.Width(s.Fill))
 		ui.TextArea(c.request).ReadOnly(true).Lines(5, 11).Style(s.Width(s.Fill))
 		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 			ui.PrimaryButton(t("批准当前请求一次", "Approve reviewed request once")).Disabled(func() bool { return !c.reviewed.Get() }).OnClick(func() { c.decide(true) })
@@ -375,6 +413,12 @@ func (c *console) settings() {
 		ui.Text(c.prefStatus).Style(s.Width(s.Fill))
 		ui.Text(c.activeShell).Style(s.Width(s.Fill))
 		ui.Text(c.shellStatus).Style(s.Width(s.Fill))
+	})
+	section(t("离线模型", "Offline model"), func() {
+		ui.Text(c.modelSetupMessage).Style(s.Width(s.Fill))
+		ui.Button(t("检查离线模型安装", "Check offline model setup")).Disabled(func() bool {
+			return !c.modelConfigured.Get() || c.modelSetupBusy.Get() || c.modelBusy.Get()
+		}).OnClick(c.checkModelSetup)
 	})
 	section(t("运行环境", "Runtime availability"), func() {
 		ui.Text(c.runtimes).Style(s.Width(s.Fill))

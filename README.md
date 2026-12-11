@@ -52,3 +52,67 @@ The service listens only on loopback, authenticates every request, rejects brows
 MVP: native desktop control, five typed tools, JSON transport, temporary/named tunnel lifecycle. CI builds and uploads platform binaries for development testing. These are not installers and may require native desktop dependencies. Next: real desktop and tunnel tests, OS job/process-group isolation, safe editing, binary file transfer and installers. No OAuth yet.
 
 References: https://mygo.run/docs ; https://github.com/modelcontextprotocol/go-sdk ; https://developers.cloudflare.com/tunnel/ ; https://github.com/MoeForge/moejs
+
+### Local approval advisor
+
+The approval tab shows a built-in, offline rules model beside the exact request.
+It flags potential credentials by path name, file disclosure or creation,
+execution with host-account privileges, retained shell state, and embedded JS
+separately. An unrecognized request is labeled unclassified. The advisor does
+not execute or parse commands as shell syntax, read the target file, call an
+external model, send advice to MCP clients, or store request parameters. A
+normal-looking path can still contain secrets; the hints are not a security
+gate. Local approval or denial is still required on every request.
+
+### Optional offline model warning
+
+The desktop can additionally run a **manual** injection-warning pass with the
+pinned Bastion xsmall CPU INT8 model (~87 MB of weights plus ~9 MB tokenizer).
+The model is not bundled. Downloading it is optional; review its [model license
+and card](https://huggingface.co/bastionsoft/binary-bastion-prompt-protection-deberta-v3-xsmall-v1/tree/3a5bbe0e8eadf86213378e4806da42a1a3177df8)
+before installing. No server, tunnel, model download, or inference is started
+by enabling the option. Weights and tokenizer are both checked by SHA-256.
+Use a trusted virtual environment outside the shared MCP workspace.
+Use Python 3.11 or 3.12 with a platform that has the listed CPU wheels.
+
+For Linux/macOS (same commands in Bash and Fish):
+
+    python3 -m venv ~/.local/share/web-mcp/model-venv
+    ~/.local/share/web-mcp/model-venv/bin/python -m pip install onnxruntime==1.24.2 tokenizers==0.22.2
+    python3 scripts/install-risk-model.py ~/.local/share/web-mcp/model
+    env WEB_MCP_MODEL_PYTHON="$HOME/.local/share/web-mcp/model-venv/bin/python" WEB_MCP_MODEL_DIR="$HOME/.local/share/web-mcp/model" go run -mod=readonly .
+
+On Windows PowerShell:
+
+    $base = Join-Path $env:LOCALAPPDATA "web-mcp"
+    py -3 -m venv (Join-Path $base "model-venv")
+    $env:WEB_MCP_MODEL_PYTHON = Join-Path $base "model-venv\Scripts\python.exe"
+    & $env:WEB_MCP_MODEL_PYTHON -m pip install onnxruntime==1.24.2 tokenizers==0.22.2
+    $env:WEB_MCP_MODEL_DIR = Join-Path $base "model"
+    & $env:WEB_MCP_MODEL_PYTHON scripts/install-risk-model.py $env:WEB_MCP_MODEL_DIR
+    go run -mod=readonly .
+
+Use **Settings → Offline model → Check offline model setup** (「设置 →
+离线模型 → 检查离线模型安装」) to check the configured Python, dependencies
+and pinned assets before starting MCP. The check only sends a local health ping.
+It does not run a review, download files, launch a tunnel, or turn on MCP.
+
+In **Approvals & activity** (「审批与活动」), first review the full request,
+then click **Check with offline model** (「用离线模型复核」). Short requests
+take one pass; longer ones use overlapping token windows instead of silently
+dropping the remainder. Only this manually reviewed request goes to the
+local stdio worker, with an eight-second deadline. A result does not change
+the rule advice or enable approval, and an older result is discarded when
+the request ends. The warning is not stored, sent to MCP clients, or uploaded.
+“No model warning” does not mean safe. Every tool still requires local approval.
+
+The model assets are never added to the application binary. On the small
+workbench pilot the packed JSON format performed better than the same request
+in display formatting. That pilot is not a safety guarantee: both the
+public test split and long synthetic inputs still contain missed cases.
+
+If Python cannot launch, verify the interpreter path. If dependencies cannot
+load, install them in that interpreter's virtual environment. If files are
+missing or do not pass verification, rerun the installer. A timed-out or
+broken model process is closed; click again to retry. Rule-based guidance
+and human approval remain available throughout.

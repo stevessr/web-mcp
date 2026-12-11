@@ -128,3 +128,23 @@ func (l consoleLanguage) activity(events []runtime.AuditEvent) string {
 	}
 	return out.String()
 }
+
+// Render only app-owned labels. Never put request arguments in the advice.
+func (l consoleLanguage) advice(a runtime.Advice) string {
+	switch a {
+	case runtime.AdviceReadDisclosure:
+		return l.text("数据外发：只读，但文件内容会返回 MCP 客户端。确认文件和接收方。", "Data disclosure: read-only, but the MCP client receives file contents. Verify the file and recipient.")
+	case runtime.AdviceSensitivePath:
+		return l.text("敏感路径：名称可能涉及凭据或配置。建议拒绝，除非确实需要并已核对。", "Sensitive path: the name may refer to credentials or configuration. Deny unless needed and verified.")
+	case runtime.AdviceFileCreation:
+		return l.text("写入：将在工作目录创建文件，不覆盖现有文件。确认路径和完整内容。", "Write: creates a file inside the workspace without overwriting. Verify the path and full contents.")
+	case runtime.AdviceHostExecution:
+		return l.text("高风险：以本机账号执行，工作目录不是沙盒。来源或效果不明确时建议拒绝。", "High risk: runs with the host account's permissions. The workspace is not a sandbox. Deny if origin or effects are unclear.")
+	case runtime.AdviceRetainedShell:
+		return l.text("高风险：复用 Shell，之前的目录、变量或函数可能改变本次命令的效果。", "High risk: reuses a shell. Earlier directories, variables or functions can change what this command does.")
+	case runtime.AdviceEmbeddedCode:
+		return l.text("代码执行：使用内置 MoeJS，不提供 Node API。仍需检查代码及其输出。", "Code execution: embedded MoeJS has no Node APIs. Still review the code and its output.")
+	default:
+		return l.text("未能分类：不能评估影响。建议先拒绝，再核对完整请求。", "Unclassified: effects are unknown. Deny until the full request can be verified.")
+	}
+}

@@ -27,6 +27,7 @@ type Request struct {
  ID string
  Detail string
  Tool string
+ advice Advice
  answer chan bool
  decided bool
 }
@@ -45,6 +46,14 @@ func (g *Gate) Snapshot() (string, string) {
  return g.pending.ID, g.pending.Detail
 }
 
+// PendingReview returns a single immutable snapshot for the local approval UI.
+func (g *Gate) PendingReview() (Review, bool) {
+ g.mu.Lock()
+ defer g.mu.Unlock()
+ if g.pending == nil || g.pending.decided { return Review{}, false }
+ return Review{ID:g.pending.ID, Detail:g.pending.Detail, Advice:g.pending.advice}, true
+}
+
 func (g *Gate) Decide(id string, allow bool) bool {
  g.mu.Lock()
  defer g.mu.Unlock()
@@ -58,7 +67,7 @@ func (g *Gate) Approve(ctx context.Context, name string, args any, action func(c
  if len(b) > MaxInput { return Result{},errors.New("request exceeds approval display limit") }
  var id [16]byte
  if _,err = rand.Read(id[:]);err != nil { return Result{},err }
- p := &Request{ID:hex.EncodeToString(id[:]),Detail:name+"\n"+string(b),Tool:name,answer:make(chan bool,1)}
+ p := &Request{ID:hex.EncodeToString(id[:]),Detail:name+"\n"+string(b),Tool:name,advice:classifyRequest(name,args),answer:make(chan bool,1)}
  g.mu.Lock()
  if g.pending != nil { g.mu.Unlock(); return Result{},errors.New("another request is pending or running") }
  g.pending=p
