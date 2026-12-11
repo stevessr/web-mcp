@@ -42,7 +42,13 @@ func startSession(dir,shell string)(*shellSession,error){
   args=[]string{"--no-config","-c",`while builtin read --null --local __wm_source
     eval "$__wm_source" </dev/null
 end`}
- case "pwsh":args=[]string{"-NoLogo","-NoProfile","-NonInteractive","-Command","-"}
+ case "pwsh":
+  // Read complete frames ourselves. The console's stdin parser may wait
+  // for more input after a compound statement while the pipe stays open.
+  args=[]string{"-NoLogo","-NoProfile","-NonInteractive","-Command",`[Console]::OutputEncoding = [Text.Encoding]::UTF8
+while ($null -ne ($__wm_frame = [Console]::ReadLine())) {
+    . ([scriptblock]::Create($__wm_frame))
+}`}
  default:return nil,errors.New("unsupported shell")
  }
  cmd:=exec.Command(binary,args...)

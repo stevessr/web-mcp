@@ -101,3 +101,40 @@ false`
 		t.Fatal("accepted a NUL in a record")
 	}
 }
+
+func TestRetainedPowerShellMultiline(t *testing.T) {
+	if _, err := exec.LookPath("pwsh"); err != nil {
+		t.Skip("pwsh unavailable")
+	}
+	var p sessions
+	defer p.close()
+	dir := t.TempDir()
+	run := func(src string) (Result, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return p.run(ctx, dir, "pwsh", src)
+	}
+
+	out, err := run(`$wm_text = @'
+猫
+line 2
+'@
+if ($wm_text) {
+    Write-Output "first"
+}`)
+	if err != nil || out.ExitCode != 0 || strings.TrimSpace(out.Output) != "first" {
+		t.Fatalf("multiline: %+v %v", out, err)
+	}
+	out, err = run(`[Console]::Write(($wm_text -replace '\r?\n', '|'))`)
+	if err != nil || out.ExitCode != 0 || out.Output != "猫|line 2" {
+		t.Fatalf("retained state: %+v %v", out, err)
+	}
+	out, err = run(`throw 'expected-error'`)
+	if err != nil || out.ExitCode != 1 || !strings.Contains(out.Output, "expected-error") {
+		t.Fatalf("terminating error: %+v %v", out, err)
+	}
+	out, err = run(`[Console]::Write("after-error")`)
+	if err != nil || out.ExitCode != 0 || out.Output != "after-error" {
+		t.Fatalf("recovery: %+v %v", out, err)
+	}
+}
