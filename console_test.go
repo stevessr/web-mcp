@@ -168,7 +168,8 @@ func (m *testModelReviewer) Review(ctx context.Context, text string) (bool, erro
 		return false, ctx.Err()
 	}
 }
-func (*testModelReviewer) Close() {}
+func (*testModelReviewer) Close()                      {}
+func (*testModelReviewer) Probe(context.Context) error { return nil }
 
 func TestConsoleExplicitModelReviewDoesNotDecide(t *testing.T) {
 	var c *console

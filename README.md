@@ -92,6 +92,11 @@ On Windows PowerShell:
     & $env:WEB_MCP_MODEL_PYTHON scripts/install-risk-model.py $env:WEB_MCP_MODEL_DIR
     go run -mod=readonly .
 
+Use **Settings → Offline model → Check offline model setup** (「设置 →
+离线模型 → 检查离线模型安装」) to check the configured Python, dependencies
+and pinned assets before starting MCP. The check only sends a local health ping.
+It does not run a review, download files, launch a tunnel, or turn on MCP.
+
 In **Approvals & activity** (「审批与活动」), first review the full request,
 then click **Check with offline model** (「用离线模型复核」). Short requests
 take one pass; longer ones use overlapping token windows instead of silently
@@ -105,3 +110,9 @@ The model assets are never added to the application binary. On the small
 workbench pilot the packed JSON format performed better than the same request
 in display formatting. That pilot is not a safety guarantee: both the
 public test split and long synthetic inputs still contain missed cases.
+
+If Python cannot launch, verify the interpreter path. If dependencies cannot
+load, install them in that interpreter's virtual environment. If files are
+missing or do not pass verification, rerun the installer. A timed-out or
+broken model process is closed; click again to retry. Rule-based guidance
+and human approval remain available throughout.

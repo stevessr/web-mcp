@@ -5,9 +5,13 @@ import json
 from pathlib import Path
 import sys
 
-import numpy as np
-import onnxruntime as ort
-from tokenizers import Tokenizer
+try:
+    import numpy as np
+    import onnxruntime as ort
+    from tokenizers import Tokenizer
+except Exception:
+    print("deps", flush=True)
+    sys.exit(1)
 
 WEIGHT = ("model.onnx", 87231875, "7176b256ce4b93989c95db62c5b0e0a05812fdc7f7872d703a4e903b8348872d")
 TOKENIZER = ("tokenizer.json", 8656722, "b10b7a38aab2e62572ac50a805095f1fb9d7096d9a9384f5ca2d9b4457c84b33")
@@ -16,12 +20,21 @@ MAX_LINE = 32768
 CONTENT = 510
 
 
+class InvalidAsset(Exception):
+    pass
+
+
 def asset(root, pin):
     name, size, digest = pin
-    with (root / name).open("rb") as stream:
-        data = stream.read(size + 1)
+    try:
+        with (root / name).open("rb") as stream:
+            data = stream.read(size + 1)
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise InvalidAsset from error
     if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError("asset verification failed")
+        raise InvalidAsset
     return data
 
 
@@ -70,8 +83,19 @@ class Reviewer:
 
 
 def main():
-    # Any startup error ends the pipe. Do not include request text in errors.
-    reviewer = Reviewer(Path(sys.argv[1]))
+    # Only fixed status codes cross the pipe. Never include an argument or path.
+    try:
+        reviewer = Reviewer(Path(sys.argv[1]))
+    except FileNotFoundError:
+        print("asset-missing", flush=True)
+        return
+    except InvalidAsset:
+        print("asset-invalid", flush=True)
+        return
+    except Exception:
+        print("load-error", flush=True)
+        return
+    print("ready/1", flush=True)
     while True:
         line = sys.stdin.buffer.readline(MAX_LINE)
         if not line:
@@ -79,7 +103,11 @@ def main():
         if not line.endswith(b"\n"):
             return
         try:
-            outcome = "flag" if reviewer.alert(json.loads(line)) else "none"
+            value = json.loads(line)
+            if value is None:
+                outcome = "pong"
+            else:
+                outcome = "flag" if reviewer.alert(value) else "none"
         except Exception:
             outcome = "error"
         print(outcome, flush=True)

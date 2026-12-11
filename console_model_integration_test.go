@@ -29,6 +29,24 @@ func TestConsolePinnedOfflineModel(t *testing.T) {
 	}
 	defer c.model.Close()
 	defer c.clearModelReview()
+	defer c.clearModelSetup()
+
+	for _, button := range []string{"设置", "检查离线模型安装"} {
+		if err := screen.Click(button); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setupDeadline := time.Now().Add(10 * time.Second)
+	for c.modelSetupBusy.Peek() {
+		c.refresh()
+		if time.Now().After(setupDeadline) {
+			t.Fatal("model preflight did not return")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !strings.Contains(c.modelSetupMessage.Peek(), "模型就绪") || c.srv != nil || c.running.Peek() {
+		t.Fatalf("expected setup check without running the service: %q", c.modelSetupMessage.Peek())
+	}
 
 	var engine runtime.Engine
 	c.srv = &server.Server{Engine: &engine}

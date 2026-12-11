@@ -25,6 +25,10 @@ type console struct {
 	model                      localReviewer
 	modelCancel                context.CancelFunc
 	modelDone                  <-chan modelResult
+	modelSetupCancel           context.CancelFunc
+	modelSetupDone             <-chan error
+	modelSetupMessage          *ui.Signal[string]
+	modelSetupBusy             *ui.Signal[bool]
 	modelMessage               *ui.Signal[string]
 	modelBusy, modelConfigured *ui.Signal[bool]
 
@@ -45,6 +49,7 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 	return &console{
 		lang: lang, prefs: prefs, writeSettings: settings.Save,
 		modelMessage: signal(""), modelBusy: ui.NewSignal(false), modelConfigured: ui.NewSignal(false),
+		modelSetupMessage: signal(""), modelSetupBusy: ui.NewSignal(false),
 		dir: signal(prefs.Workspace), domain: signal(prefs.TunnelDomain),
 		config: signal(prefs.TunnelConfig), tunnelName: signal(prefs.TunnelName),
 		connectionStatus: signal(""),
@@ -63,6 +68,7 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 
 func (c *console) close() {
 	c.clearModelReview()
+	c.clearModelSetup()
 	if c.model != nil {
 		c.model.Close()
 		c.model = nil
@@ -79,6 +85,7 @@ func (c *console) close() {
 }
 
 func (c *console) refresh() {
+	c.refreshModelSetup()
 	if c.srv == nil {
 		return
 	}
@@ -175,6 +182,7 @@ func (c *console) stopAll() {
 	t := c.lang.text
 	previous := c.srv
 	c.close()
+	c.configureModel()
 	if previous != nil {
 		c.activity.Set(c.lang.activity(previous.Engine.Gate.History()))
 	}
@@ -360,7 +368,7 @@ func (c *console) approvals() {
 		ui.Button(t("查看待审批请求", "Review pending request")).Disabled(func() bool { return !c.waiting.Get() }).OnClick(c.review)
 		ui.Text(c.advice).Style(s.Width(s.Fill))
 		ui.Button(t("用离线模型复核", "Check with offline model")).Disabled(func() bool {
-			return !c.modelConfigured.Get() || !c.reviewed.Get() || c.modelBusy.Get()
+			return !c.modelConfigured.Get() || !c.reviewed.Get() || c.modelBusy.Get() || c.modelSetupBusy.Get()
 		}).OnClick(c.reviewWithModel)
 		ui.Text(c.modelMessage).Style(s.Width(s.Fill))
 		ui.TextArea(c.request).ReadOnly(true).Lines(5, 11).Style(s.Width(s.Fill))
@@ -405,6 +413,12 @@ func (c *console) settings() {
 		ui.Text(c.prefStatus).Style(s.Width(s.Fill))
 		ui.Text(c.activeShell).Style(s.Width(s.Fill))
 		ui.Text(c.shellStatus).Style(s.Width(s.Fill))
+	})
+	section(t("离线模型", "Offline model"), func() {
+		ui.Text(c.modelSetupMessage).Style(s.Width(s.Fill))
+		ui.Button(t("检查离线模型安装", "Check offline model setup")).Disabled(func() bool {
+			return !c.modelConfigured.Get() || c.modelSetupBusy.Get() || c.modelBusy.Get()
+		}).OnClick(c.checkModelSetup)
 	})
 	section(t("运行环境", "Runtime availability"), func() {
 		ui.Text(c.runtimes).Style(s.Width(s.Fill))

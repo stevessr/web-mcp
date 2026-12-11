@@ -32,6 +32,7 @@ func main() {
 			Content: ui.View(func() {
 				prefs, err := settings.Load()
 				c = newConsole(lang, prefs, err)
+				c.configureModel()
 				c.pickWorkspace = func() {
 					paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 						Parent: window, Directory: true,
