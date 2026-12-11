@@ -24,7 +24,7 @@ type console struct {
 
 	dir, domain, config, tunnelName                                  *ui.Signal[string]
 	status, publicStatus, address, token, connectionStatus           *ui.Signal[string]
-	request, pending, activity                                       *ui.Signal[string]
+	request, advice, pending, activity                               *ui.Signal[string]
 	shell, idle, activeShell, shellStatus, prefStatus, runtimes      *ui.Signal[string]
 	running, tunnelRunning, waiting, reviewed, showToken, persistent *ui.Signal[bool]
 }
@@ -43,7 +43,7 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 		connectionStatus: signal(""),
 		status:           signal(t("本机服务未启动", "Local service stopped")),
 		publicStatus:     signal(lang.tunnelStatus("Stopped")), address: signal(""), token: signal(""),
-		request: signal(""), pending: signal(t("暂无待审批请求", "No pending request")),
+		request: signal(""), advice: signal(""), pending: signal(t("暂无待审批请求", "No pending request")),
 		activity: signal(lang.activity(nil)), shell: signal(prefs.Shell),
 		idle:        signal(strconv.Itoa(int(prefs.IdleTimeout().Seconds()))),
 		activeShell: signal(t("无运行中的 Shell 配置", "No active shell configuration")),
@@ -77,6 +77,7 @@ func (c *console) refresh() {
 		// Never rebind approval buttons to a different request during polling.
 		c.shown = ""
 		c.reviewed.Set(false)
+		c.advice.Set("")
 		c.request.Set(t("已查看的请求已结束或过期，请重新查看。", "The reviewed request ended or expired. Review again."))
 	}
 	c.waiting.Set(id != "")
@@ -165,6 +166,7 @@ func (c *console) stopAll() {
 	c.tunnelRunning.Set(false)
 	c.waiting.Set(false)
 	c.reviewed.Set(false)
+	c.advice.Set("")
 	c.shown = ""
 	c.address.Set("")
 	c.token.Set("")
@@ -227,15 +229,17 @@ func (c *console) review() {
 	if c.srv == nil {
 		return
 	}
-	id, detail := c.srv.Engine.Gate.Snapshot()
-	c.shown = id
-	c.reviewed.Set(id != "")
-	if id == "" {
+	review, ok := c.srv.Engine.Gate.PendingReview()
+	c.shown = review.ID
+	c.reviewed.Set(ok)
+	if !ok {
+		c.advice.Set("")
 		c.request.Set("")
 		c.refresh()
 		return
 	}
-	c.request.Set(detail) // exact tool and JSON, no translations or truncation
+	c.request.Set(review.Detail) // exact tool and JSON, no translations or truncation
+	c.advice.Set(c.lang.advice(review.Advice))
 }
 
 func (c *console) decide(allow bool) {
@@ -246,6 +250,7 @@ func (c *console) decide(allow bool) {
 	ok := c.srv.Engine.Gate.Decide(c.shown, allow)
 	c.shown = ""
 	c.reviewed.Set(false)
+	c.advice.Set("")
 	switch {
 	case !ok:
 		c.request.Set(t("该请求已失效，请重新查看。", "The request is no longer active. Review again."))
@@ -331,8 +336,9 @@ func (c *console) approvals() {
 	t := c.lang.text
 	section(t("待审批请求", "Requests awaiting approval"), func() {
 		ui.Text(c.pending)
-		hint(t("先查看完整请求再决定。批准只对当前这条生效。", "Read the full request before deciding. Approval applies to the reviewed request only."))
+		hint(t("分类仅供参考，不会自动批准。请查看完整请求；批准仅对当前这条生效。", "The local classification is advisory, never automatic approval. Review the full request; approval applies only to that request."))
 		ui.Button(t("查看待审批请求", "Review pending request")).Disabled(func() bool { return !c.waiting.Get() }).OnClick(c.review)
+		ui.Text(c.advice).Style(s.Width(s.Fill))
 		ui.TextArea(c.request).ReadOnly(true).Lines(5, 11).Style(s.Width(s.Fill))
 		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 			ui.PrimaryButton(t("批准当前请求一次", "Approve reviewed request once")).Disabled(func() bool { return !c.reviewed.Get() }).OnClick(func() { c.decide(true) })

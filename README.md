@@ -52,3 +52,14 @@ The service listens only on loopback, authenticates every request, rejects brows
 MVP: native desktop control, five typed tools, JSON transport, temporary/named tunnel lifecycle. CI builds and uploads platform binaries for development testing. These are not installers and may require native desktop dependencies. Next: real desktop and tunnel tests, OS job/process-group isolation, safe editing, binary file transfer and installers. No OAuth yet.
 
 References: https://mygo.run/docs ; https://github.com/modelcontextprotocol/go-sdk ; https://developers.cloudflare.com/tunnel/ ; https://github.com/MoeForge/moejs
+
+### Local approval advisor
+
+The approval tab shows a built-in, offline rules model beside the exact request.
+It flags potential credentials by path name, file disclosure or creation,
+execution with host-account privileges, retained shell state, and embedded JS
+separately. An unrecognized request is labeled unclassified. The advisor does
+not execute or parse commands as shell syntax, read the target file, call an
+external model, send advice to MCP clients, or store request parameters. A
+normal-looking path can still contain secrets; the hints are not a security
+gate. Local approval or denial is still required on every request.
