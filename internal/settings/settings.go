@@ -8,11 +8,13 @@ import (
  "os"
  "path/filepath"
  "runtime"
+ "time"
 )
 
 type Settings struct {
  Shell string `json:"shell"`
  Persistent bool `json:"persistent"`
+ IdleSeconds int `json:"idleSeconds,omitempty"`
 }
 
 func Default() Settings {
@@ -21,8 +23,14 @@ func Default() Settings {
 }
 
 func (s Settings) Validate() error {
- switch s.Shell{case "pwsh","fish","bash","sh":return nil}
- return errors.New("shell must be pwsh, fish, bash or sh")
+ switch s.Shell{case "pwsh","fish","bash","sh":default:return errors.New("shell must be pwsh, fish, bash or sh")}
+ if s.IdleSeconds!=0 && (s.IdleSeconds<30||s.IdleSeconds>120){return errors.New("shell idle timeout must be between 30 and 120 seconds")}
+ return nil
+}
+
+func(s Settings) IdleTimeout()time.Duration{
+ if s.IdleSeconds==0{return 120*time.Second}
+ return time.Duration(s.IdleSeconds)*time.Second
 }
 
 func path() (string,error) {

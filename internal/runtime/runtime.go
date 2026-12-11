@@ -26,6 +26,7 @@ const MaxOutput = 65536
 type Request struct {
  ID string
  Detail string
+ Tool string
  answer chan bool
  decided bool
 }
@@ -33,6 +34,7 @@ type Request struct {
 type Gate struct {
  mu sync.Mutex
  pending *Request
+ history []AuditEvent
 }
 
 func (g *Gate) Snapshot() (string, string) {
@@ -47,7 +49,7 @@ func (g *Gate) Decide(id string, allow bool) bool {
  g.mu.Lock()
  defer g.mu.Unlock()
  if id == "" || g.pending == nil || g.pending.ID != id || g.pending.decided { return false }
- select { case g.pending.answer <- allow: g.pending.decided=true; return true; default: return false }
+ select { case g.pending.answer <- allow: g.pending.decided=true; state:="denied";if allow{state="approved"};g.recordLocked(id,g.pending.Tool,state,0);return true; default: return false }
 }
 
 func (g *Gate) Approve(ctx context.Context, name string, args any, action func(context.Context) (Result,error)) (Result,error) {
@@ -56,23 +58,30 @@ func (g *Gate) Approve(ctx context.Context, name string, args any, action func(c
  if len(b) > MaxInput { return Result{},errors.New("request exceeds approval display limit") }
  var id [16]byte
  if _,err = rand.Read(id[:]);err != nil { return Result{},err }
- p := &Request{ID:hex.EncodeToString(id[:]),Detail:name+"\n"+string(b),answer:make(chan bool,1)}
+ p := &Request{ID:hex.EncodeToString(id[:]),Detail:name+"\n"+string(b),Tool:name,answer:make(chan bool,1)}
  g.mu.Lock()
  if g.pending != nil { g.mu.Unlock(); return Result{},errors.New("another request is pending or running") }
  g.pending=p
+ g.recordLocked(p.ID,name,"pending",0)
  g.mu.Unlock()
  defer func(){g.mu.Lock();g.pending=nil;g.mu.Unlock()}()
  approval,cancel := context.WithTimeout(ctx,45*time.Second)
  defer cancel()
  select {
- case <-approval.Done(): return Result{},approval.Err()
+ case <-approval.Done(): g.record(p.ID,name,"approval expired or cancelled",0);return Result{},approval.Err()
  case allowed:= <-p.answer:
   if !allowed {return Result{},errors.New("local operator denied request")}
  }
- if err:=approval.Err();err!=nil{return Result{},err}
+ if err:=approval.Err();err!=nil{g.record(p.ID,name,"cancelled before execution",0);return Result{},err}
  run,stop:=context.WithTimeout(ctx,30*time.Second)
  defer stop()
- return action(run)
+ started:=time.Now()
+ g.record(p.ID,name,"running",0)
+ result,err:=action(run)
+ state:="completed"
+ if run.Err()!=nil{state="execution timeout or cancelled"}else if err!=nil{state="failed"}else if result.ExitCode!=0{state="nonzero exit"}
+ g.record(p.ID,name,state,time.Since(started))
+ return result,err
 }
 
 type Result struct {
@@ -116,7 +125,7 @@ func OpenWithSettings(dir string,options settings.Settings) (*Engine,error) {
  if err!=nil{return nil,err}
  root,err:=os.OpenRoot(absolute)
  if err!=nil{return nil,err}
- return &Engine{Root:root,Dir:absolute,options:options},nil
+ return &Engine{Root:root,Dir:absolute,options:options,sessions:sessions{idle:options.IdleTimeout()}},nil
 }
 
 func (e *Engine) Shell(ctx context.Context,a ShellArgs)(Result,error){
@@ -136,6 +145,8 @@ func (e *Engine) Shell(ctx context.Context,a ShellArgs)(Result,error){
   return e.run(ctx,a.Shell,args)
  })
 }
+
+func(e *Engine) ShellStatus()string{return e.sessions.status()}
 
 func(e *Engine) ResetShell()bool{return e.sessions.reset()}
 

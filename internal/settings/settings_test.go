@@ -28,3 +28,15 @@ func TestMalformedSettingsFailClosed(t *testing.T){
   if err==nil||got!=Default()||got.Persistent{t.Fatalf("unsafe fallback: %+v %v",got,err)}
  }
 }
+
+func TestIdleTimeoutValidation(t *testing.T){
+ for _,v:=range []int{-1,1,29,121,3600}{
+  if err:=(Settings{Shell:"sh",IdleSeconds:v}).Validate();err==nil{t.Fatalf("accepted %d",v)}
+ }
+ for _,v:=range []int{0,30,60,120}{
+  s:=Settings{Shell:"sh",IdleSeconds:v}
+  if err:=s.Validate();err!=nil{t.Fatal(err)}
+  want:=v;if want==0{want=120}
+  if int(s.IdleTimeout().Seconds())!=want{t.Fatalf("wrong timeout: %v",s.IdleTimeout())}
+ }
+}
