@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -14,13 +15,18 @@ import (
 )
 
 type console struct {
-	lang          consoleLanguage
-	prefs         settings.Settings
-	srv           *server.Server
-	tun           *tunnel.Tunnel
-	shown         string
-	pickWorkspace func()
-	writeSettings func(settings.Settings) error
+	lang                       consoleLanguage
+	prefs                      settings.Settings
+	srv                        *server.Server
+	tun                        *tunnel.Tunnel
+	shown                      string
+	pickWorkspace              func()
+	writeSettings              func(settings.Settings) error
+	model                      localReviewer
+	modelCancel                context.CancelFunc
+	modelDone                  <-chan modelResult
+	modelMessage               *ui.Signal[string]
+	modelBusy, modelConfigured *ui.Signal[bool]
 
 	dir, domain, config, tunnelName                                  *ui.Signal[string]
 	status, publicStatus, address, token, connectionStatus           *ui.Signal[string]
@@ -38,6 +44,7 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 	}
 	return &console{
 		lang: lang, prefs: prefs, writeSettings: settings.Save,
+		modelMessage: signal(""), modelBusy: ui.NewSignal(false), modelConfigured: ui.NewSignal(false),
 		dir: signal(prefs.Workspace), domain: signal(prefs.TunnelDomain),
 		config: signal(prefs.TunnelConfig), tunnelName: signal(prefs.TunnelName),
 		connectionStatus: signal(""),
@@ -55,6 +62,12 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 }
 
 func (c *console) close() {
+	c.clearModelReview()
+	if c.model != nil {
+		c.model.Close()
+		c.model = nil
+	}
+	c.modelConfigured.Set(false)
 	if c.tun != nil {
 		c.tun.Stop()
 		c.tun = nil
@@ -76,10 +89,12 @@ func (c *console) refresh() {
 	if c.shown != "" && c.shown != id {
 		// Never rebind approval buttons to a different request during polling.
 		c.shown = ""
+		c.clearModelReview()
 		c.reviewed.Set(false)
 		c.advice.Set("")
 		c.request.Set(t("已查看的请求已结束或过期，请重新查看。", "The reviewed request ended or expired. Review again."))
 	}
+	c.refreshModel(id)
 	c.waiting.Set(id != "")
 	switch {
 	case id != "":
@@ -141,6 +156,7 @@ func (c *console) startLocal() {
 		return
 	}
 	c.srv = srv
+	c.configureModel()
 	c.rememberConnection(true, false)
 	c.running.Set(true)
 	c.address.Set(srv.URL)
@@ -230,6 +246,9 @@ func (c *console) review() {
 		return
 	}
 	review, ok := c.srv.Engine.Gate.PendingReview()
+	if review.ID != c.shown {
+		c.clearModelReview()
+	}
 	c.shown = review.ID
 	c.reviewed.Set(ok)
 	if !ok {
@@ -248,6 +267,7 @@ func (c *console) decide(allow bool) {
 	}
 	t := c.lang.text
 	ok := c.srv.Engine.Gate.Decide(c.shown, allow)
+	c.clearModelReview()
 	c.shown = ""
 	c.reviewed.Set(false)
 	c.advice.Set("")
@@ -339,6 +359,10 @@ func (c *console) approvals() {
 		hint(t("分类仅供参考，不会自动批准。请查看完整请求；批准仅对当前这条生效。", "The local classification is advisory, never automatic approval. Review the full request; approval applies only to that request."))
 		ui.Button(t("查看待审批请求", "Review pending request")).Disabled(func() bool { return !c.waiting.Get() }).OnClick(c.review)
 		ui.Text(c.advice).Style(s.Width(s.Fill))
+		ui.Button(t("用离线模型复核", "Check with offline model")).Disabled(func() bool {
+			return !c.modelConfigured.Get() || !c.reviewed.Get() || c.modelBusy.Get()
+		}).OnClick(c.reviewWithModel)
+		ui.Text(c.modelMessage).Style(s.Width(s.Fill))
 		ui.TextArea(c.request).ReadOnly(true).Lines(5, 11).Style(s.Width(s.Fill))
 		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 			ui.PrimaryButton(t("批准当前请求一次", "Approve reviewed request once")).Disabled(func() bool { return !c.reviewed.Get() }).OnClick(func() { c.decide(true) })
