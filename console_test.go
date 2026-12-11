@@ -258,3 +258,35 @@ func TestConsoleDropsResultForAnotherRequest(t *testing.T) {
 		t.Fatal("old warning displayed for another request")
 	}
 }
+
+func TestOfflineModelSetupExplainsMissingOrRelativePaths(t *testing.T) {
+	for _, tc := range []struct{ name, python, dir, want string }{
+		{"disabled", "", "", "未启用"},
+		{"relative Python", "bin/python", "", "WEB_MCP_MODEL_PYTHON 未填写或不是绝对路径"},
+		{"relative model directory", t.TempDir(), "models", "WEB_MCP_MODEL_DIR 未填写或不是绝对路径"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WEB_MCP_MODEL_PYTHON", tc.python)
+			t.Setenv("WEB_MCP_MODEL_DIR", tc.dir)
+			var c *console
+			screen := ui.NewTester(func() {
+				c = newConsole("", settings.Default(), nil)
+				c.configureModel()
+				c.render()
+			}, 760, 690)
+			defer screen.Close()
+			if err := screen.Click("设置"); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.modelSetupMessage.Peek(); !strings.Contains(got, tc.want) {
+				t.Fatalf("setup message = %q, missing %q", got, tc.want)
+			}
+			if _, ok := screen.Find(c.modelSetupMessage.Peek()); !ok {
+				t.Fatal("setup message not displayed")
+			}
+			if c.model != nil || c.modelConfigured.Peek() || c.srv != nil {
+				t.Fatal("invalid paths should not start a model or MCP")
+			}
+		})
+	}
+}

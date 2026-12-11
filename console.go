@@ -419,6 +419,10 @@ func (c *console) settings() {
 		ui.Button(t("检查离线模型安装", "Check offline model setup")).Disabled(func() bool {
 			return !c.modelConfigured.Get() || c.modelSetupBusy.Get() || c.modelBusy.Get()
 		}).OnClick(c.checkModelSetup)
+		hint(t(
+			"WEB_MCP_MODEL_PYTHON：虚拟环境中 Python 程序的绝对路径。WEB_MCP_MODEL_DIR：安装模型文件的目录。请按 README 安装，权重不会自动下载。",
+			"WEB_MCP_MODEL_PYTHON: absolute path to Python in the virtual environment. WEB_MCP_MODEL_DIR: directory containing the model files. Follow the README to install; weights are never downloaded automatically.",
+		))
 	})
 	section(t("运行环境", "Runtime availability"), func() {
 		ui.Text(c.runtimes).Style(s.Width(s.Fill))
