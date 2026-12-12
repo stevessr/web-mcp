@@ -116,3 +116,9 @@ load, install them in that interpreter's virtual environment. If files are
 missing or do not pass verification, rerun the installer. A timed-out or
 broken model process is closed; click again to retry. Rule-based guidance
 and human approval remain available throughout.
+
+### ChatGPT plugin preview
+
+See [Web MCP Diagnostics](plugins/web-mcp-diagnostics/README.md) for a
+separate loopback-only prototype. It provides a connection status check and
+does not grant the plugin access to desktop execution tools or files.
