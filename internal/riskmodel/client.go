@@ -29,13 +29,17 @@ var (
 	ErrModelLoad    = errors.New("offline reviewer model initialization failed")
 	ErrInference    = errors.New("offline reviewer inference failed")
 	ErrProtocol     = errors.New("offline reviewer did not respond as expected")
+	ErrClosed       = errors.New("offline reviewer is closed")
 )
 
 type Client struct {
-	mu     sync.Mutex
+	initOnce sync.Once
+	slot     chan struct{}
+	lifetime context.Context
+	stop     context.CancelFunc
+
 	launch func() *exec.Cmd
-	proc   *process
-	closed bool
+	proc   *process // accessed only while holding slot
 }
 
 type process struct {
@@ -112,16 +116,32 @@ func startupError(line string) error {
 	}
 }
 
+func (c *Client) init() {
+	c.initOnce.Do(func() {
+		c.slot = make(chan struct{}, 1)
+		c.lifetime, c.stop = context.WithCancel(context.Background())
+	})
+}
+
 // exchange waits for a versioned ready signal before sending any payload.
-// A cancelled or broken exchange reaps the process; the next click starts fresh.
+// Cancellation while queued leaves the current exchange alone; cancellation
+// after acquiring the slot reaps the worker before another caller may use it.
 func (c *Client) exchange(ctx context.Context, value any) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.init()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-c.lifetime.Done():
+		return "", ErrClosed
+	case c.slot <- struct{}{}:
+	}
+	defer func() { <-c.slot }()
+	// select can choose a ready slot even if either context is already done.
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if c.closed {
-		return "", ErrProtocol
+	if c.lifetime.Err() != nil {
+		return "", ErrClosed
 	}
 	starting := c.proc == nil
 	if starting {
@@ -130,11 +150,16 @@ func (c *Client) exchange(ctx context.Context, value any) (string, error) {
 		}
 	}
 	p := c.proc
-	stop := context.AfterFunc(ctx, func() { _ = p.cmd.Process.Kill() })
+	kill := func() { _ = p.cmd.Process.Kill() }
+	stopRequest := context.AfterFunc(ctx, kill)
+	stopShutdown := context.AfterFunc(c.lifetime, kill)
 	result, err := exchangeFrame(p, starting, value)
-	stop()
+	stopRequest()
+	stopShutdown()
 	if ctx.Err() != nil {
 		err = ctx.Err()
+	} else if c.lifetime.Err() != nil {
+		err = ErrClosed
 	}
 	if err != nil {
 		c.reset()
@@ -192,8 +217,9 @@ func (c *Client) Review(ctx context.Context, text string) (bool, error) {
 }
 
 func (c *Client) Close() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.closed = true
+	c.init()
+	c.stop()
+	c.slot <- struct{}{}
+	defer func() { <-c.slot }()
 	c.reset()
 }

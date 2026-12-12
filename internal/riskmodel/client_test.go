@@ -35,6 +35,11 @@ func TestOfflineWorkerHelper(t *testing.T) {
 		}
 		switch *s {
 		case "wait":
+			if marker := os.Getenv("WEB_MCP_TEST_WAIT_FILE"); marker != "" {
+				if err := os.WriteFile(marker, []byte("waiting"), 0600); err != nil {
+					os.Exit(2)
+				}
+			}
 			time.Sleep(time.Minute)
 		case "output/invalid":
 			fmt.Println(strings.Repeat("n", 100))
@@ -80,6 +85,89 @@ func TestClientReusesWorkerAndRecoversAfterError(t *testing.T) {
 	if _, err := c.Review(ctx, strings.Repeat("x", MaxText+1)); err == nil {
 		t.Fatal("oversized input accepted")
 	}
+}
+
+func waitForBlockedReview(t *testing.T) (*Client, context.CancelFunc, <-chan error) {
+	t.Helper()
+	marker := t.TempDir() + "/waiting"
+	c := &Client{launch: func() *exec.Cmd {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestOfflineWorkerHelper$")
+		cmd.Env = append(os.Environ(), "WEB_MCP_TEST_HELPER=1", "WEB_MCP_TEST_WAIT_FILE="+marker)
+		return cmd
+	}}
+	t.Cleanup(c.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	t.Cleanup(cancel)
+	active := make(chan error, 1)
+	go func() {
+		_, err := c.Review(ctx, "wait")
+		active <- err
+	}()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			return c, cancel, active
+		}
+		select {
+		case err := <-active:
+			t.Fatalf("active review ended before the worker was ready: %v", err)
+		case <-ctx.Done():
+			t.Fatal("worker did not enter the pending review")
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestQueuedProbeDeadlineDoesNotCancelActiveReview(t *testing.T) {
+	c, cancelActive, active := waitForBlockedReview(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	queued := make(chan error, 1)
+	go func() { queued <- c.Probe(ctx) }()
+	select {
+	case err := <-queued:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("queued probe returned %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queued probe did not return while the review was running")
+	}
+	select {
+	case err := <-active:
+		t.Fatalf("queued deadline cancelled the active review: %v", err)
+	default:
+	}
+	cancelActive()
+	if err := <-active; !errors.Is(err, context.Canceled) {
+		t.Fatalf("active review cancellation: %v", err)
+	}
+	recovery, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if err := c.Probe(recovery); err != nil {
+		t.Fatalf("probe after cancellation: %v", err)
+	}
+}
+
+func TestCloseReapsActiveWorkerWithoutWaitingForRequestDeadline(t *testing.T) {
+	c, _, active := waitForBlockedReview(t)
+	closed := make(chan struct{})
+	go func() {
+		c.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("closing the reviewer waited on the active review")
+	}
+	if err := <-active; !errors.Is(err, ErrClosed) {
+		t.Fatalf("active review returned %v on shutdown", err)
+	}
+	if err := c.Probe(context.Background()); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed client accepted a new probe: %v", err)
+	}
+	c.Close()
 }
 
 type writeSpy struct{ bytes.Buffer }
