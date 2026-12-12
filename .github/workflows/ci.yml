@@ -42,6 +42,18 @@ jobs:
         env:
           WEB_MCP_TEST_PREVIEW_BINARY: ${{ github.workspace }}/test-bin/web-mcp-plugin-preview${{ runner.os == 'Windows' && '.exe' || '' }}
         run: go test -mod=readonly -v -count=1 -timeout=35s -run ^TestPreviewProcessTracksRuntime$ ./cmd/web-mcp-plugin-preview
+      - name: Package and verify the diagnostic plugin template
+        env:
+          WEB_MCP_TEST_PLUGIN_ZIP: ${{ github.workspace }}/test-bin/web-mcp-diagnostics.zip
+        run: |
+          git archive --format=zip -o test-bin/web-mcp-diagnostics.zip HEAD:plugins/web-mcp-diagnostics
+          go test -mod=readonly -v -count=1 -timeout=15s -run ^TestPreviewPluginPackage$ ./cmd/web-mcp-plugin-preview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-mcp-plugin-preview-${{ runner.os }}-${{ runner.arch }}
+          path: test-bin/
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: web-mcp-${{ runner.os }}-${{ runner.arch }}

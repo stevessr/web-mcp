@@ -26,3 +26,15 @@ CI builds and launches the preview as a standalone process, starts the real
 Web MCP HTTP runtime on the same runner without the GUI, and checks the
 three states over loopback: before startup, listening, and after shutdown.
 No desktop tools are invoked and no public tunnel is opened.
+
+## Download a tested preview
+
+From the successful Actions run, download the `web-mcp-plugin-preview-OS-ARCH`
+artifact for your platform. Extract the artifact and keep the inner ZIP as
+the plugin template. Run the included `web-mcp-plugin-preview` executable
+(`.exe` on Windows) to start the same local listener tested by CI. Existing
+desktop app builds are uploaded separately.
+
+The executable is a development artifact, not a signed installer. The inner
+ZIP contains only the two manifests and this guide, not an executable or any
+credentials. Its placeholder means ChatGPT cannot connect via the ZIP alone.
