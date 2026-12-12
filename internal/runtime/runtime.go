@@ -29,6 +29,7 @@ type Request struct {
  Tool string
  advice Advice
  answer chan bool
+ approval context.Context
  decided bool
 }
 
@@ -38,26 +39,48 @@ type Gate struct {
  history []AuditEvent
 }
 
+// Snapshot preserves the original status API for callers that do not display a countdown.
 func (g *Gate) Snapshot() (string, string) {
+ id, detail, _ := g.SnapshotWithDeadline()
+ return id, detail
+}
+
+// SnapshotWithDeadline reads the displayed request and its effective approval
+// deadline together. A disconnected or expired request is no longer visible,
+// even if its handler has not finished cleaning up.
+func (g *Gate) SnapshotWithDeadline() (string, string, time.Time) {
  g.mu.Lock()
  defer g.mu.Unlock()
- if g.pending == nil { return "", "No pending request" }
- if g.pending.decided { return "", "Request decided; waiting for completion" }
- return g.pending.ID, g.pending.Detail
+ if g.pending == nil { return "", "No pending request", time.Time{} }
+ if g.pending.decided { return "", "Request decided; waiting for completion", time.Time{} }
+ if !g.pending.awaitingDecision() { return "", "No pending request", time.Time{} }
+ deadline, _ := g.pending.approval.Deadline()
+ return g.pending.ID, g.pending.Detail, deadline
+}
+
+func (r *Request) awaitingDecision() bool {
+ return r != nil && !r.decided && approvalError(r.approval) == nil
+}
+
+// Reject at the deadline even if the context timer has not been scheduled yet.
+func approvalError(ctx context.Context) error {
+ if err := ctx.Err(); err != nil { return err }
+ if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) { return context.DeadlineExceeded }
+ return nil
 }
 
 // PendingReview returns a single immutable snapshot for the local approval UI.
 func (g *Gate) PendingReview() (Review, bool) {
  g.mu.Lock()
  defer g.mu.Unlock()
- if g.pending == nil || g.pending.decided { return Review{}, false }
+ if !g.pending.awaitingDecision() { return Review{}, false }
  return Review{ID:g.pending.ID, Detail:g.pending.Detail, Advice:g.pending.advice}, true
 }
 
 func (g *Gate) Decide(id string, allow bool) bool {
  g.mu.Lock()
  defer g.mu.Unlock()
- if id == "" || g.pending == nil || g.pending.ID != id || g.pending.decided { return false }
+ if id == "" || !g.pending.awaitingDecision() || g.pending.ID != id { return false }
  select { case g.pending.answer <- allow: g.pending.decided=true; state:="denied";if allow{state="approved"};g.recordLocked(id,g.pending.Tool,state,0);return true; default: return false }
 }
 
@@ -67,21 +90,22 @@ func (g *Gate) Approve(ctx context.Context, name string, args any, action func(c
  if len(b) > MaxInput { return Result{},errors.New("request exceeds approval display limit") }
  var id [16]byte
  if _,err = rand.Read(id[:]);err != nil { return Result{},err }
- p := &Request{ID:hex.EncodeToString(id[:]),Detail:name+"\n"+string(b),Tool:name,advice:classifyRequest(name,args),answer:make(chan bool,1)}
+ approval,cancel := context.WithTimeout(ctx,45*time.Second)
+ defer cancel()
+ p := &Request{approval:approval,ID:hex.EncodeToString(id[:]),Detail:name+"\n"+string(b),Tool:name,advice:classifyRequest(name,args),answer:make(chan bool,1)}
  g.mu.Lock()
+ if err:=approvalError(approval);err!=nil{g.mu.Unlock();return Result{},err}
  if g.pending != nil { g.mu.Unlock(); return Result{},errors.New("another request is pending or running") }
  g.pending=p
  g.recordLocked(p.ID,name,"pending",0)
  g.mu.Unlock()
  defer func(){g.mu.Lock();g.pending=nil;g.mu.Unlock()}()
- approval,cancel := context.WithTimeout(ctx,45*time.Second)
- defer cancel()
  select {
  case <-approval.Done(): g.record(p.ID,name,"approval expired or cancelled",0);return Result{},approval.Err()
  case allowed:= <-p.answer:
   if !allowed {return Result{},errors.New("local operator denied request")}
  }
- if err:=approval.Err();err!=nil{g.record(p.ID,name,"cancelled before execution",0);return Result{},err}
+ if err:=approvalError(approval);err!=nil{g.record(p.ID,name,"cancelled before execution",0);return Result{},err}
  run,stop:=context.WithTimeout(ctx,30*time.Second)
  defer stop()
  started:=time.Now()

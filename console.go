@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -92,7 +93,7 @@ func (c *console) refresh() {
 	t := c.lang.text
 	c.activity.Set(c.lang.activity(c.srv.Engine.Gate.History()))
 	c.shellStatus.Set(c.lang.shellStatus(c.srv.Engine.ShellStatus()))
-	id, detail := c.srv.Engine.Gate.Snapshot()
+	id, detail, deadline := c.srv.Engine.Gate.SnapshotWithDeadline()
 	if c.shown != "" && c.shown != id {
 		// Never rebind approval buttons to a different request during polling.
 		c.shown = ""
@@ -105,7 +106,8 @@ func (c *console) refresh() {
 	c.waiting.Set(id != "")
 	switch {
 	case id != "":
-		c.pending.Set(t("有请求等待本机审批", "Request waiting for local approval"))
+		seconds := max(0, int((time.Until(deadline)+time.Second-1)/time.Second))
+		c.pending.Set(fmt.Sprintf(t("有请求等待本机审批（剩余 %d 秒）", "Request waiting for local approval (%ds left)"), seconds))
 	case detail == "Request decided; waiting for completion":
 		c.pending.Set(t("已处理审批，等待请求结束", "Request decided; waiting for completion"))
 	default:
