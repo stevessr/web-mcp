@@ -26,8 +26,20 @@ type Server struct {
  stopOnce sync.Once
 }
 
+// Tool calls here use one authenticated JSON-response POST, including for
+// older protocol versions whose SDK handler context outlives that POST.
+type postContextKey struct{}
+
 func register[A any](s *mcp.Server,name,description string,run func(context.Context,A)(agent.Result,error)){
  mcp.AddTool(s,&mcp.Tool{Name:name,Description:description},func(ctx context.Context,_ *mcp.CallToolRequest,a A)(*mcp.CallToolResult,agent.Result,error){
+  if post, ok := ctx.Value(postContextKey{}).(context.Context); ok {
+   bound,cancel:=context.WithCancel(ctx)
+   defer cancel()
+   stop:=context.AfterFunc(post,cancel)
+   defer stop()
+   if post.Err()!=nil { cancel() }
+   ctx=bound
+  }
   out,err:=run(ctx,a)
   return nil,out,err
  })
@@ -43,7 +55,7 @@ func auth(token string,next http.Handler)http.Handler{
   }
   if r.Method!=http.MethodPost{w.Header().Set("Allow","POST");http.Error(w,"JSON response mode",http.StatusMethodNotAllowed);return}
   r.Body=http.MaxBytesReader(w,r.Body,32<<10)
-  next.ServeHTTP(w,r)
+  next.ServeHTTP(w,r.WithContext(context.WithValue(r.Context(),postContextKey{},r.Context())))
  })
 }
 

@@ -27,18 +27,25 @@ func (c *console) configureModel() {
 		return
 	}
 	t := c.lang.text
-	if m := riskmodel.FromEnvironment(); m != nil {
-		c.model = m
-		c.modelConfigured.Set(true)
-		c.modelSetupMessage.Set(t("可检查 Python 和固定权重，无须启动 MCP 服务。", "Check Python and the pinned model without starting the MCP service."))
-	} else {
-		c.modelSetupMessage.Set(t("未配置：按 README 设置两个绝对路径后，重新启动应用。", "Not configured. Set both absolute paths from the README and restart the app."))
+	m, err := riskmodel.FromEnvironment()
+	if err != nil {
+		c.modelSetupMessage.Set(c.lang.modelError(err))
+		return
 	}
+	c.model = m
+	c.modelConfigured.Set(true)
+	c.modelSetupMessage.Set(t("可检查 Python 和固定权重，无须启动 MCP 服务。", "Check Python and the pinned model without starting the MCP service."))
 }
 
 func (l consoleLanguage) modelError(err error) string {
 	t := l.text
 	switch {
+	case errors.Is(err, riskmodel.ErrNotConfigured):
+		return t("未启用：请从设置了下列两个路径的终端启动应用。", "Not enabled. Start the app from a terminal with both variables below set.")
+	case errors.Is(err, riskmodel.ErrPythonPath):
+		return t("WEB_MCP_MODEL_PYTHON 未填写或不是绝对路径。更新后重新打开应用。", "WEB_MCP_MODEL_PYTHON is missing or is not absolute. Update it and restart the app.")
+	case errors.Is(err, riskmodel.ErrModelDir):
+		return t("WEB_MCP_MODEL_DIR 未填写或不是绝对路径。更新后重新打开应用。", "WEB_MCP_MODEL_DIR is missing or is not absolute. Update it and restart the app.")
 	case errors.Is(err, context.DeadlineExceeded):
 		return t("离线模型超时，可重试。", "Offline model timed out. Try again.")
 	case errors.Is(err, riskmodel.ErrInterpreter):
