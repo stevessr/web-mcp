@@ -258,3 +258,53 @@ func TestConsoleDropsResultForAnotherRequest(t *testing.T) {
 		t.Fatal("old warning displayed for another request")
 	}
 }
+
+func TestConsoleShowsEffectiveApprovalDeadlineAndClearsOnCancel(t *testing.T) {
+	e, err := runtime.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.Gate.Approve(ctx, "read", runtime.ReadArgs{Path: "notes.txt"}, func(context.Context) (runtime.Result, error) {
+			t.Error("action ran without approval")
+			return runtime.Result{}, nil
+		})
+		done <- err
+	}()
+	c := newConsole("", settings.Default(), nil)
+	c.srv = &server.Server{Engine: e}
+	for {
+		if id, _, deadline := e.Gate.SnapshotWithDeadline(); id != "" {
+			want, _ := ctx.Deadline()
+			if !deadline.Equal(want) {
+				t.Fatalf("effective deadline = %v, want %v", deadline, want)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("approval not published")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	c.refresh()
+	if got := c.pending.Peek(); !strings.Contains(got, "剩余 ") || strings.Contains(got, "45") {
+		t.Fatalf("incorrect countdown: %q", got)
+	}
+	c.review()
+	if !c.reviewed.Peek() {
+		t.Fatal("request should be reviewable")
+	}
+	cancel()
+	c.refresh()
+	if c.reviewed.Peek() || c.waiting.Peek() || c.shown != "" {
+		t.Fatal("operator can still see active decision controls after cancellation")
+	}
+	if err := <-done; err != context.Canceled {
+		t.Fatalf("request result = %v", err)
+	}
+}
