@@ -21,3 +21,8 @@ ChatGPT/Dot connection is not tested by this repository preview.
 
 [Package format](https://developers.openai.com/plugins/build/plugins) ·
 [ChatGPT testing guide](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+
+CI builds and launches the preview as a standalone process, starts the real
+Web MCP HTTP runtime on the same runner without the GUI, and checks the
+three states over loopback: before startup, listening, and after shutdown.
+No desktop tools are invoked and no public tunnel is opened.
