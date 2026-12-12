@@ -32,6 +32,10 @@ type console struct {
 	modelSetupBusy             *ui.Signal[bool]
 	modelMessage               *ui.Signal[string]
 	modelBusy, modelConfigured *ui.Signal[bool]
+	checkCancel                context.CancelFunc
+	checkDone                  <-chan connectionCheck
+	checkBusy                  *ui.Signal[bool]
+	checkStatus                *ui.Signal[string]
 
 	dir, domain, config, tunnelName                                  *ui.Signal[string]
 	status, publicStatus, address, token, connectionStatus           *ui.Signal[string]
@@ -53,9 +57,9 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 		modelSetupMessage: signal(""), modelSetupBusy: ui.NewSignal(false),
 		dir: signal(prefs.Workspace), domain: signal(prefs.TunnelDomain),
 		config: signal(prefs.TunnelConfig), tunnelName: signal(prefs.TunnelName),
-		connectionStatus: signal(""),
-		status:           signal(t("本机服务未启动", "Local service stopped")),
-		publicStatus:     signal(lang.tunnelStatus("Stopped")), address: signal(""), token: signal(""),
+		connectionStatus: signal(""), checkStatus: signal(""), checkBusy: ui.NewSignal(false),
+		status:       signal(t("本机服务未启动", "Local service stopped")),
+		publicStatus: signal(lang.tunnelStatus("Stopped")), address: signal(""), token: signal(""),
 		request: signal(""), advice: signal(""), pending: signal(t("暂无待审批请求", "No pending request")),
 		activity: signal(lang.activity(nil)), shell: signal(prefs.Shell),
 		idle:        signal(strconv.Itoa(int(prefs.IdleTimeout().Seconds()))),
@@ -68,6 +72,7 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 }
 
 func (c *console) close() {
+	c.clearConnectionCheck()
 	c.clearModelReview()
 	c.clearModelSetup()
 	if c.model != nil {
@@ -87,6 +92,7 @@ func (c *console) close() {
 
 func (c *console) refresh() {
 	c.refreshModelSetup()
+	c.updateConnectionCheck()
 	if c.srv == nil {
 		return
 	}
@@ -341,6 +347,10 @@ func (c *console) connection() {
 			ui.PrimaryButton(t("启动本机服务", "Start local service")).Disabled(c.running).OnClick(c.startLocal)
 			ui.Button(t("全部停止并作废令牌", "Stop all and revoke token")).Disabled(func() bool { return !c.running.Get() }).OnClick(c.stopAll)
 		})
+		ui.Button(t("检查本机 MCP", "Check local MCP")).Disabled(func() bool {
+			return !c.running.Get() || c.checkBusy.Get()
+		}).OnClick(c.checkLocalConnection)
+		ui.Text(c.checkStatus).Style(s.Width(s.Fill))
 		ui.Text(t("MCP 地址", "MCP endpoint"))
 		ui.TextInput(c.address).ReadOnly(true).Style(s.Width(s.Fill))
 		ui.Text(t("访问令牌（重启后更换）", "Access token (rotates on restart)"))
