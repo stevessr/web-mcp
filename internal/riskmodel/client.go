@@ -22,20 +22,27 @@ const MaxText = 4224
 
 // Fixed error classes, never stderr, paths or request details from the worker.
 var (
-	ErrInterpreter  = errors.New("could not launch offline reviewer Python")
-	ErrDependencies = errors.New("offline reviewer Python dependencies unavailable")
-	ErrAssetMissing = errors.New("offline reviewer assets missing")
-	ErrAssetInvalid = errors.New("offline reviewer assets unreadable or incorrect")
-	ErrModelLoad    = errors.New("offline reviewer model initialization failed")
-	ErrInference    = errors.New("offline reviewer inference failed")
-	ErrProtocol     = errors.New("offline reviewer did not respond as expected")
+	ErrNotConfigured = errors.New("offline reviewer environment is unset")
+	ErrPythonPath    = errors.New("WEB_MCP_MODEL_PYTHON must be an absolute path")
+	ErrModelDir      = errors.New("WEB_MCP_MODEL_DIR must be an absolute path")
+	ErrInterpreter   = errors.New("could not launch offline reviewer Python")
+	ErrDependencies  = errors.New("offline reviewer Python dependencies unavailable")
+	ErrAssetMissing  = errors.New("offline reviewer assets missing")
+	ErrAssetInvalid  = errors.New("offline reviewer assets unreadable or incorrect")
+	ErrModelLoad     = errors.New("offline reviewer model initialization failed")
+	ErrInference     = errors.New("offline reviewer inference failed")
+	ErrProtocol      = errors.New("offline reviewer did not respond as expected")
+	ErrClosed        = errors.New("offline reviewer is closed")
 )
 
 type Client struct {
-	mu     sync.Mutex
+	initOnce sync.Once
+	slot     chan struct{}
+	lifetime context.Context
+	stop     context.CancelFunc
+
 	launch func() *exec.Cmd
-	proc   *process
-	closed bool
+	proc   *process // accessed only while holding slot
 }
 
 type process struct {
@@ -44,12 +51,17 @@ type process struct {
 	out *bufio.Reader
 }
 
-// FromEnvironment returns nil unless the desktop operator explicitly supplies
+// FromEnvironment returns a configuration error unless the desktop operator explicitly supplies
 // two absolute paths. No paths or configuration come from an MCP request.
-func FromEnvironment() *Client {
+func FromEnvironment() (*Client, error) {
 	python, dir := os.Getenv("WEB_MCP_MODEL_PYTHON"), os.Getenv("WEB_MCP_MODEL_DIR")
-	if !filepath.IsAbs(python) || !filepath.IsAbs(dir) {
-		return nil
+	switch {
+	case python == "" && dir == "":
+		return nil, ErrNotConfigured
+	case !filepath.IsAbs(python):
+		return nil, ErrPythonPath
+	case !filepath.IsAbs(dir):
+		return nil, ErrModelDir
 	}
 	return &Client{launch: func() *exec.Cmd {
 		cmd := exec.Command(python, "-I", "-u", "-c", worker, dir)
@@ -62,7 +74,7 @@ func FromEnvironment() *Client {
 		}
 		cmd.Stderr = io.Discard
 		return cmd
-	}}
+	}}, nil
 }
 
 func (c *Client) start() error {
@@ -112,16 +124,32 @@ func startupError(line string) error {
 	}
 }
 
+func (c *Client) init() {
+	c.initOnce.Do(func() {
+		c.slot = make(chan struct{}, 1)
+		c.lifetime, c.stop = context.WithCancel(context.Background())
+	})
+}
+
 // exchange waits for a versioned ready signal before sending any payload.
-// A cancelled or broken exchange reaps the process; the next click starts fresh.
+// Cancellation while queued leaves the current exchange alone; cancellation
+// after acquiring the slot reaps the worker before another caller may use it.
 func (c *Client) exchange(ctx context.Context, value any) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.init()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-c.lifetime.Done():
+		return "", ErrClosed
+	case c.slot <- struct{}{}:
+	}
+	defer func() { <-c.slot }()
+	// select can choose a ready slot even if either context is already done.
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if c.closed {
-		return "", ErrProtocol
+	if c.lifetime.Err() != nil {
+		return "", ErrClosed
 	}
 	starting := c.proc == nil
 	if starting {
@@ -130,11 +158,16 @@ func (c *Client) exchange(ctx context.Context, value any) (string, error) {
 		}
 	}
 	p := c.proc
-	stop := context.AfterFunc(ctx, func() { _ = p.cmd.Process.Kill() })
+	kill := func() { _ = p.cmd.Process.Kill() }
+	stopRequest := context.AfterFunc(ctx, kill)
+	stopShutdown := context.AfterFunc(c.lifetime, kill)
 	result, err := exchangeFrame(p, starting, value)
-	stop()
+	stopRequest()
+	stopShutdown()
 	if ctx.Err() != nil {
 		err = ctx.Err()
+	} else if c.lifetime.Err() != nil {
+		err = ErrClosed
 	}
 	if err != nil {
 		c.reset()
@@ -192,8 +225,9 @@ func (c *Client) Review(ctx context.Context, text string) (bool, error) {
 }
 
 func (c *Client) Close() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.closed = true
+	c.init()
+	c.stop()
+	c.slot <- struct{}{}
+	defer func() { <-c.slot }()
 	c.reset()
 }
