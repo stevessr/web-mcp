@@ -17,6 +17,8 @@ The desktop UI defaults to Simplified Chinese. Run `WEB_MCP_LANG=en go run -mod=
 
 Start the local service from the desktop console, choose a dedicated workspace and copy the endpoint and newly generated bearer token. The tunnel is separately opt-in and may be stopped/restarted without stopping the local MCP service. The GUI polls connection state twice per second and displays the current public URL, or the local URL if the tunnel has exited. It also shows which optional runtimes are available on PATH. Leave the domain blank for a Quick Tunnel; for a named tunnel supply the HTTPS public origin, local cloudflared config path and tunnel name. Configure its ingress in Cloudflare to point to http://127.0.0.1:8765. Set the named tunnel originRequest.httpHostHeader to 127.0.0.1:8765 to preserve the SDK's localhost protection. Use Cloudflare Access for a named tunnel when available. The supplied domain does not provision DNS.
 
+Use **Connection → Check local MCP** (「连接 → 检查本机 MCP」) after starting the local service. It uses the built-in token to perform a real MCP handshake and list tools over loopback. It does not invoke tools or need a public tunnel. If it succeeds but your client cannot connect, check the client’s auth header, URL, and transport separately.
+
 The MCP endpoint is /mcp. Use Streamable HTTP with an Authorization: Bearer header. Quick Tunnel does not support SSE, so this server uses stateless JSON responses. Clients must support custom HTTP headers; OAuth discovery is not implemented.
 
 ## Tools
