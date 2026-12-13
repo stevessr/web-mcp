@@ -1,7 +1,7 @@
 const byID = (id) => document.getElementById(id);
 const api = '/console/api';
 const cards = new Map();
-let secret = '', epoch = 0, listTimer = 0, vnc = null, vncPending = false;
+let secret = '', epoch = 0, listVersion = 0, listTimer = 0, vnc = null, vncPending = false;
 const status = (text) => { byID('status').textContent = text; };
 const vncStatus = (text) => { byID('vnc-status').textContent = text; };
 
@@ -20,7 +20,9 @@ async function request(path, method = 'GET', payload = undefined) {
     if (response.status === 401) lock('令牌无效或本机服务已重启，请重新登录。');
     throw new Error(`请求失败（${response.status}）`);
   }
-  return response.status === 204 ? null : response.json();
+  const result = response.status === 204 ? null : await response.json();
+  if (generation !== epoch) throw new Error('网页连接已断开');
+  return result;
 }
 
 function wsURL(path) {
@@ -44,7 +46,10 @@ function lock(message = '已断开网页连接；终端会话仍在本机保留�
   ++epoch;
   secret = '';
   clearInterval(listTimer);
-  if (vnc || vncPending) disconnectVNC();
+  vncPending = false;
+  disconnectVNC();
+  vncStatus('');
+  byID('term-add').disabled = false;
   for (const id of cards.keys()) dropCard(id);
   byID('workspace').hidden = true;
   byID('login').hidden = false;
@@ -75,6 +80,7 @@ byID('login').addEventListener('submit', async (event) => {
   }
 });
 byID('lock').onclick = () => lock();
+window.addEventListener('pagehide', () => lock());
 
 byID('vnc-connect').onclick = async () => {
   const generation = epoch;
@@ -104,7 +110,7 @@ byID('vnc-connect').onclick = async () => {
     });
   } catch (err) {
     if (generation === epoch) { disconnectVNC(); vncStatus(err.message); }
-  } finally { vncPending = false; }
+  } finally { if (generation === epoch) vncPending = false; }
 };
 byID('vnc-disconnect').onclick = () => {disconnectVNC(); vncStatus('VNC 已断开');};
 byID('vnc-credentials').onsubmit = (event) => {
@@ -151,7 +157,7 @@ function newCard(session) {
   const card = {session,term,fit,info,reconnect,socket:null,writable:false,pending:false,element:outer};
   cards.set(session.id,card);
   term.onData((input) => {
-    if (card.writable && card.socket?.readyState === WebSocket.OPEN && card.socket.bufferedAmount<65536) {
+    if (card.writable && card.socket?.readyState === WebSocket.OPEN) {
       const bytes = new TextEncoder().encode(input);
       if (bytes.length>65536 || card.socket.bufferedAmount+bytes.length>65536) {
         updateCard(card,'输入过大或连接积压，请分段粘贴');
@@ -166,8 +172,14 @@ function newCard(session) {
   reconnect.onclick = () => attach(card);
   close.onclick = async () => {
     if (!confirm('结束这个终端及其命令进程？')) return;
-    try {await request('/terminal/sessions/'+session.id,'DELETE'); dropCard(session.id);}
-    catch(err) {status(err.message);}
+    try {
+      await request('/terminal/sessions/'+session.id,'DELETE');
+      if (cards.get(session.id) === card) {
+        ++listVersion;
+        dropCard(session.id);
+      }
+    }
+    catch(err) {if (cards.get(session.id) === card) status(err.message);}
   };
   updateCard(card,'准备连接');
   attach(card);
@@ -190,17 +202,23 @@ async function attach(card) {
   try {
     const path=api+'/terminal/sessions/'+card.session.id+'/ws';
     const {ticket}=await request('/grant','POST',{path});
-    if (generation !== epoch || !cards.has(card.session.id)) return;
+    if (generation !== epoch || cards.get(card.session.id) !== card) return;
     card.term.reset();
     const ws=new WebSocket(wsURL(path),['webmcp-terminal',`webmcp-ticket.${ticket}`]);
     ws.binaryType='arraybuffer';
     card.socket=ws;
     updateCard(card,'正在连接');
+    const current=()=>card.socket===ws && cards.get(card.session.id)===card;
     ws.onmessage=(event)=>{
+      if (!current()) return;
       if (typeof event.data==='string') {
         try {
           const payload=JSON.parse(event.data);
-          if(payload.type==='role'){
+          if(payload.type==='exit'){
+            card.writable=false;
+            card.session.exited=true;
+            updateCard(card,'会话回放');
+          } else if(payload.type==='role'){
             card.writable=payload.writable===true;
             updateCard(card,card.writable?'可输入':'只读 · 另一连接正控制');
             card.fit.fit();
@@ -211,8 +229,9 @@ async function attach(card) {
         card.term.write(new Uint8Array(event.data));
       }
     };
-    ws.onerror=()=>updateCard(card,'终端连接失败');
+    ws.onerror=()=>{if(current()) updateCard(card,'终端连接失败');};
     ws.onclose=()=>{
+      if (!current()) return;
       card.writable=false;
       card.reconnect.disabled=false;
       updateCard(card,'已断开 · 可重新连接');
@@ -223,7 +242,9 @@ async function attach(card) {
   } finally {card.pending=false;}
 }
 async function refresh() {
+  const version=++listVersion, generation=epoch;
   const {sessions}=await request('/terminal/sessions');
+  if (generation!==epoch || version!==listVersion) return;
   const ids=new Set();
   for(const session of sessions){
     if(!/^[A-Za-z0-9_-]{1,96}$/.test(session.id)) continue;
@@ -236,9 +257,9 @@ async function refresh() {
 }
 byID('term-refresh').onclick=()=>refresh().catch(err=>status(err.message));
 byID('term-add').onclick=async()=>{
-  const button=byID('term-add');
+  const generation=epoch, button=byID('term-add');
   button.disabled=true;
-  try {await request('/terminal/sessions','POST');await refresh();}
-  catch(err){status(err.message);}
-  finally{button.disabled=false;}
+  try {await request('/terminal/sessions','POST');if(generation===epoch) await refresh();}
+  catch(err){if(generation===epoch) status(err.message);}
+  finally{if(generation===epoch) button.disabled=false;}
 };

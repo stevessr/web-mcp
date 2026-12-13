@@ -31,6 +31,9 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Test web console browser state
+        if: runner.os == 'Linux'
+        run: node --test scripts/test_webconsole_ui.cjs
       - name: Install Fish for Linux compatibility tests
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y fish

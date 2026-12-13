@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	pongTimeout  = 45 * time.Second
 	maxSessions  = 8
 	maxClients   = 8
 	scrollback   = 128 << 10
@@ -138,7 +139,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 4 && parts[3] == "ws" && r.Method == http.MethodGet {
-		s.serveWS(w, r, h.checkOrigin)
+		s.serveWS(w, r, h.checkOrigin, pongTimeout)
 		return
 	}
 	http.NotFound(w, r)
@@ -436,7 +437,7 @@ var browserUpgrade = websocket.Upgrader{
 	WriteBufferSize:  8192,
 }
 
-func (s *session) serveWS(w http.ResponseWriter, r *http.Request, checkOrigin func(*http.Request) bool) {
+func (s *session) serveWS(w http.ResponseWriter, r *http.Request, checkOrigin func(*http.Request) bool, timeout time.Duration) {
 	upgrade := browserUpgrade
 	upgrade.CheckOrigin = checkOrigin
 	conn, err := upgrade.Upgrade(w, r, nil)
@@ -444,6 +445,16 @@ func (s *session) serveWS(w http.ResponseWriter, r *http.Request, checkOrigin fu
 		return
 	}
 	defer conn.Close()
+	// A browser disappearing without a close frame must not hold the writer
+	// slot until the PTY expires. Browsers answer control frames automatically.
+	stop := context.AfterFunc(r.Context(), func() { _ = conn.Close() })
+	defer stop()
+	if conn.SetReadDeadline(time.Now().Add(timeout)) != nil {
+		return
+	}
+	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(timeout)) })
+	ping := time.NewTicker(timeout / 2)
+	defer ping.Stop()
 	conn.SetReadLimit(maxInput)
 	c, id, replay := s.attach()
 	if c == nil {
@@ -451,7 +462,9 @@ func (s *session) serveWS(w http.ResponseWriter, r *http.Request, checkOrigin fu
 		return
 	}
 	defer s.detach(id)
-	go s.readBrowser(conn, c, id)
+	readerDone := make(chan struct{})
+	go func() { defer close(readerDone); s.readBrowser(conn, c, id) }()
+	defer func() { c.stop(); _ = conn.Close(); <-readerDone }()
 	select {
 	case f := <-c.out:
 		if writeBrowser(conn, f) != nil {
@@ -482,6 +495,10 @@ func (s *session) serveWS(w http.ResponseWriter, r *http.Request, checkOrigin fu
 			return
 		case <-s.done:
 			return
+		case <-ping.C:
+			if conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeTimeout)) != nil {
+				return
+			}
 		case f := <-c.out:
 			if writeBrowser(conn, f) != nil {
 				return

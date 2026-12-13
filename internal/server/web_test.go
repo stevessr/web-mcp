@@ -38,7 +38,7 @@ func TestConsoleDefaultOffAndNoMCPRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Stop()
-	if s.ConsoleURL != "" {
+	if s.WebConsoleURL() != "" {
 		t.Fatal("web console was enabled automatically")
 	}
 	out, err := http.Get(strings.TrimSuffix(s.URL, "/mcp") + "/console/")
@@ -91,7 +91,7 @@ func TestConsoleOwnerGrantRealWebSocketAndStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Stop()
-	origin := strings.TrimSuffix(s.ConsoleURL, "/console/")
+	origin := strings.TrimSuffix(s.WebConsoleURL(), "/console/")
 	if origin == strings.TrimSuffix(s.URL, "/mcp") {
 		t.Fatal("console shares the tunneled MCP listener")
 	}
@@ -182,7 +182,7 @@ func TestConsoleTerminalReconnectUsesFreshGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Stop()
-	origin := strings.TrimSuffix(s.ConsoleURL, "/console/")
+	origin := strings.TrimSuffix(s.WebConsoleURL(), "/console/")
 	client := &http.Client{Timeout: 5 * time.Second}
 	httpAction := func(method, p, body string, want int, target any) {
 		t.Helper()
@@ -262,5 +262,93 @@ func TestConsoleTerminalReconnectUsesFreshGrant(t *testing.T) {
 	httpAction("GET", sessions, "", 200, &state)
 	if len(state.Sessions) != 0 {
 		t.Fatal("closed terminal still present")
+	}
+}
+
+func TestCloseOnlyWebConsoleKeepsMCPAndRetiresWebGrants(t *testing.T) {
+	t.Setenv("WEB_MCP_CONSOLE", "0")
+	s, err := startWithSettings(t.TempDir(), "127.0.0.1:0", settings.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	client := &http.Client{Timeout: 4 * time.Second}
+	opts := WebOptions{VNCTarget: "127.0.0.1:5900"}
+	opts.Port, err = strconv.Atoi(consolePort(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	address, err := s.StartWebConsole(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.StartWebConsole(opts); err == nil {
+		t.Fatal("second listener created")
+	}
+	origin := strings.TrimSuffix(address, "/console/")
+	issue := func() string {
+		req, err := http.NewRequest(http.MethodPost, origin+"/console/api/grant", strings.NewReader(`{"path":"/console/api/vnc/ws"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+s.Token)
+		req.Header.Set("Origin", origin)
+		o, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer o.Body.Close()
+		var g struct{ Ticket string }
+		if o.StatusCode != 200 || json.NewDecoder(o.Body).Decode(&g) != nil || g.Ticket == "" {
+			t.Fatal("grant not issued")
+		}
+		return g.Ticket
+	}
+	old := issue()
+	s.StopWebConsole()
+	s.StopWebConsole()
+	if s.WebConsoleURL() != "" {
+		t.Fatal("web URL did not clear")
+	}
+	if res, err := client.Get(address); err == nil {
+		res.Body.Close()
+		t.Fatal("web listener kept serving")
+	}
+	req, err := http.NewRequest(http.MethodPost, s.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"web-stop","version":"1"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+s.Token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("MCP stopped or its token rotated: %d", res.StatusCode)
+	}
+	again, err := s.StartWebConsole(opts)
+	if err != nil || again != address {
+		t.Fatalf("same-port restart: %q %v", again, err)
+	}
+	if newTicket := issue(); newTicket == old {
+		t.Fatal("grant reused across separate console lifetimes")
+	}
+	dial := &websocket.Dialer{HandshakeTimeout: 4 * time.Second, Subprotocols: []string{"binary", "webmcp-ticket." + old}}
+	ws, out, err := dial.Dial("ws"+strings.TrimPrefix(origin, "http")+"/console/api/vnc/ws", http.Header{"Origin": []string{origin}})
+	if ws != nil {
+		ws.Close()
+	}
+	if out != nil {
+		defer out.Body.Close()
+	}
+	if err == nil || out == nil || out.StatusCode != 401 {
+		t.Fatal("new console accepted old grant")
+	}
+	s.Stop()
+	if _, err = s.StartWebConsole(opts); err == nil {
+		t.Fatal("console reopened after MCP shut down")
 	}
 }

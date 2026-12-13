@@ -216,3 +216,24 @@ func TestConfigCannotBindOrAuthorizeArbitraryOrigins(t *testing.T) {
 		}
 	}
 }
+
+func TestGrantRequiresSameHostAndUnambiguousHandshake(t *testing.T) {
+	c := setup(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(101) }))
+	ticket := receiveGrant(t, c, vncEndpoint, public)
+	request := func() *http.Request { return handshake(vncEndpoint, public, "binary", ticket) }
+	r := request()
+	r.Host = "desktop.example.test"
+	if n := status(c, r); n != 401 {
+		t.Fatalf("grant changed host: %d", n)
+	}
+	for _, h := range []string{"Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version"} {
+		r := request()
+		r.Header.Add(h, r.Header.Get(h))
+		if n := status(c, r); n != 400 {
+			t.Errorf("duplicate %s: %d", h, n)
+		}
+	}
+	if n := status(c, request()); n != 101 {
+		t.Fatalf("valid upgrade failed: %d", n)
+	}
+}

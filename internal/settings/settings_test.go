@@ -104,3 +104,32 @@ func TestRememberedConnectionRoundTrip(t *testing.T) {
 		t.Fatalf("prior settings lost: %+v %v", restored, err)
 	}
 }
+
+func TestPersistOnlyWebDefaults(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.json")
+	want := Settings{Shell: "sh", WebPort: 9876, WebVNCTarget: "[::1]:5900", WebVNCOnly: true}
+	if err := saveFile(p, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadFile(p)
+	if err != nil || got != want || got.WebConsolePort() != 9876 {
+		t.Fatalf("web defaults not retained: %+v %v", got, err)
+	}
+	old := Settings{Shell: "sh"}
+	if err := saveFile(p, old); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadFile(p); err != nil || got.WebConsolePort() != 8766 {
+		t.Fatalf("invalid fallback port: %+v %v", got, err)
+	}
+	for _, target := range []string{"0.0.0.0:5900", "8.8.8.8:5900", "127.0.0.1:0", "example.test:5900", "http://127.0.0.1:5900"} {
+		if ValidateWebOptions(8766, target) == nil {
+			t.Errorf("accepted %q", target)
+		}
+	}
+	for _, port := range []int{0, -1, 65536} {
+		if ValidateWebOptions(port, "") == nil {
+			t.Errorf("accepted %d", port)
+		}
+	}
+}

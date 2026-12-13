@@ -209,3 +209,23 @@ func TestSessionLimit(t *testing.T) {
 		t.Fatal(fmt.Sprintf("over limit HTTP %d", r.StatusCode))
 	}
 }
+
+func TestSilentWriterReleasesControlWithoutKillingPTY(t *testing.T) {
+	h, srv := testServer(t)
+	entry := createSession(t, srv)
+	h.mu.Lock()
+	s := h.sessions[entry.ID]
+	h.mu.Unlock()
+	short := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serveWS(w, r, nil, 500*time.Millisecond)
+	}))
+	defer short.Close()
+	silent := dialSession(t, short, entry.ID)
+	nextMatching(t, silent, websocket.TextMessage, `"writable":true`)
+	// No further reads on this socket, so it cannot answer pings.
+	other := dialSession(t, srv, entry.ID)
+	nextMatching(t, other, websocket.TextMessage, `"writable":false`)
+	nextMatching(t, other, websocket.TextMessage, `"writable":true`)
+	sendInput(t, other, "pwd\n")
+	nextMatching(t, other, websocket.BinaryMessage, h.workspace)
+}

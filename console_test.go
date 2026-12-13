@@ -258,3 +258,39 @@ func TestConsoleDropsResultForAnotherRequest(t *testing.T) {
 		t.Fatal("old warning displayed for another request")
 	}
 }
+
+func TestWebConsoleControlsSaveButDoNotOpen(t *testing.T) {
+	var stored settings.Settings
+	var c *console
+	screen := ui.NewTester(func() {
+		c = newConsole("en", settings.Settings{Shell: "sh", WebPort: 9123, WebVNCTarget: "127.0.0.1:5900"}, nil)
+		c.writeSettings = func(next settings.Settings) error { stored = next; return nil }
+		c.render()
+	}, 760, 900)
+	defer screen.Close()
+	for _, label := range []string{"Enable web console", "Stop web console and terminals", "Save options", "Web console URL"} {
+		if _, ok := screen.Find(label); !ok {
+			t.Fatalf("missing %q", label)
+		}
+	}
+	if c.webRunning.Peek() || c.webAddress.Peek() != "" || c.token.Peek() != "" {
+		t.Fatal("restoring options unexpectedly enabled web control")
+	}
+	c.webPort.Set("9124")
+	if err := screen.Click("Save options"); err != nil {
+		t.Fatal(err)
+	}
+	if stored.WebPort != 9124 || stored.WebVNCTarget != "127.0.0.1:5900" || stored.Shell != "sh" {
+		t.Fatalf("saved options wrong: %+v", stored)
+	}
+	if c.webRunning.Peek() || c.webAddress.Peek() != "" {
+		t.Fatal("saving options opened a listener")
+	}
+	c.webTarget.Set("192.0.2.1:5900")
+	if err := screen.Click("Save options"); err != nil {
+		t.Fatal(err)
+	}
+	if stored.WebVNCTarget != "127.0.0.1:5900" || !strings.Contains(c.webStatus.Peek(), "loopback") {
+		t.Fatal("invalid target was not rejected locally")
+	}
+}

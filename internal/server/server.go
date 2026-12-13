@@ -20,7 +20,9 @@ type Server struct {
  Engine *agent.Engine
  Token string
  URL string
- ConsoleURL string
+ ctx context.Context
+ workspace,shell string
+ webMu sync.Mutex
  web *webService
  http *http.Server
  cancel context.CancelFunc
@@ -70,18 +72,18 @@ func startWithSettings(dir,listen string,options settings.Settings)(*Server,erro
  register(m,"node","Evaluate JavaScript with a client-selected runtime after local approval",e.Node)
  handler:=mcp.NewStreamableHTTPHandler(func(*http.Request)*mcp.Server{return m},&mcp.StreamableHTTPOptions{Stateless:true,JSONResponse:true})
  ctx,cancel:=context.WithCancel(context.Background())
- web,err:=prepareWebService(ctx,token,dir,options)
- if err!=nil{cancel();ln.Close();e.Close();return nil,err}
  h:=&http.Server{Handler:auth(token,handler),ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:90*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:8192,BaseContext:func(net.Listener)context.Context{return ctx}}
- s:=&Server{Engine:e,Token:token,URL:fmt.Sprintf("http://%s/mcp",ln.Addr()),http:h,web:web,cancel:cancel,done:make(chan struct{})}
- if web!=nil{s.ConsoleURL=web.url;web.start()}
+ s:=&Server{Engine:e,Token:token,URL:fmt.Sprintf("http://%s/mcp",ln.Addr()),http:h,ctx:ctx,workspace:dir,shell:options.Shell,cancel:cancel,done:make(chan struct{})}
+ opts,origin,enabled,err:=webEnvOptions()
+ if err==nil && enabled {_,err=s.startWebConsole(opts,origin)}
+ if err!=nil {cancel();ln.Close();e.Close();return nil,err}
  go func(){defer close(s.done);_ = h.Serve(ln)}()
  return s,nil
 }
 
 func(s *Server) Stop(){s.stopOnce.Do(func(){
  s.cancel()
- s.web.stop()
+ s.StopWebConsole()
  ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second);defer cancel()
  if s.http.Shutdown(ctx)!=nil{_ = s.http.Close()}
  <-s.done

@@ -44,6 +44,7 @@ type Config struct {
 }
 
 type grant struct {
+	host    string
 	path    string
 	origin  string
 	expires time.Time
@@ -260,7 +261,7 @@ func (c *console) issue(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "too many outstanding connection grants", http.StatusTooManyRequests)
 		return
 	}
-	c.tickets[sha256.Sum256(b[:])] = grant{path: body.Path, origin: r.Header.Get("Origin"), expires: now.Add(ticketTTL)}
+	c.tickets[sha256.Sum256(b[:])] = grant{host: r.Host, path: body.Path, origin: r.Header.Get("Origin"), expires: now.Add(ticketTTL)}
 	c.mu.Unlock()
 	writeJSON(w, struct {
 		Ticket    string `json:"ticket"`
@@ -278,7 +279,8 @@ func (c *console) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, keyErr := base64.StdEncoding.DecodeString(r.Header.Get("Sec-WebSocket-Key"))
-	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || !hasHeaderToken(r.Header.Values("Connection"), "upgrade") ||
+	if len(r.Header.Values("Sec-WebSocket-Key")) != 1 || len(r.Header.Values("Sec-WebSocket-Version")) != 1 || len(r.Header.Values("Upgrade")) != 1 ||
+		!strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || !hasHeaderToken(r.Header.Values("Connection"), "upgrade") ||
 		r.Header.Get("Sec-WebSocket-Version") != "13" || keyErr != nil || len(key) != 16 {
 		http.Error(w, "WebSocket upgrade required", http.StatusBadRequest)
 		return
@@ -307,7 +309,7 @@ func (c *console) connect(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(ticket)
-	if err != nil || len(raw) != 32 || len(protocols) != 1 || !c.redeem(sha256.Sum256(raw), r.URL.Path, origin) {
+	if err != nil || len(raw) != 32 || len(protocols) != 1 || !c.redeem(sha256.Sum256(raw), r.URL.Path, origin, r.Host) {
 		http.Error(w, "invalid or expired connection grant", http.StatusUnauthorized)
 		return
 	}
@@ -325,7 +327,7 @@ func (c *console) connect(w http.ResponseWriter, r *http.Request) {
 	http.StripPrefix(terminalPrefix, c.cfg.Terminal).ServeHTTP(w, r)
 }
 
-func (c *console) redeem(hash [sha256.Size]byte, path, origin string) bool {
+func (c *console) redeem(hash [sha256.Size]byte, path, origin, host string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	g, ok := c.tickets[hash]
@@ -336,7 +338,7 @@ func (c *console) redeem(hash [sha256.Size]byte, path, origin string) bool {
 		delete(c.tickets, hash)
 		return false
 	}
-	if g.path != path || g.origin != origin {
+	if g.path != path || g.origin != origin || g.host != host {
 		return false
 	}
 	delete(c.tickets, hash)
