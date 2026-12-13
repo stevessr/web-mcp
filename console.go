@@ -33,7 +33,7 @@ type console struct {
 	modelBusy, modelConfigured *ui.Signal[bool]
 
 	dir, domain, config, tunnelName                                  *ui.Signal[string]
-	status, publicStatus, address, token, connectionStatus           *ui.Signal[string]
+	status, publicStatus, address, webAddress, token, connectionStatus           *ui.Signal[string]
 	request, advice, pending, activity                               *ui.Signal[string]
 	shell, idle, activeShell, shellStatus, prefStatus, runtimes      *ui.Signal[string]
 	running, tunnelRunning, waiting, reviewed, showToken, persistent *ui.Signal[bool]
@@ -54,7 +54,7 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 		config: signal(prefs.TunnelConfig), tunnelName: signal(prefs.TunnelName),
 		connectionStatus: signal(""),
 		status:           signal(t("本机服务未启动", "Local service stopped")),
-		publicStatus:     signal(lang.tunnelStatus("Stopped")), address: signal(""), token: signal(""),
+		publicStatus:     signal(lang.tunnelStatus("Stopped")), address: signal(""), webAddress: signal(""), token: signal(""),
 		request: signal(""), advice: signal(""), pending: signal(t("暂无待审批请求", "No pending request")),
 		activity: signal(lang.activity(nil)), shell: signal(prefs.Shell),
 		idle:        signal(strconv.Itoa(int(prefs.IdleTimeout().Seconds()))),
@@ -167,6 +167,7 @@ func (c *console) startLocal() {
 	c.rememberConnection(true, false)
 	c.running.Set(true)
 	c.address.Set(srv.URL)
+	c.webAddress.Set(srv.ConsoleURL)
 	c.token.Set(srv.Token)
 	c.showToken.Set(false)
 	c.activity.Set(c.lang.activity(nil))
@@ -193,6 +194,7 @@ func (c *console) stopAll() {
 	c.advice.Set("")
 	c.shown = ""
 	c.address.Set("")
+	c.webAddress.Set("")
 	c.token.Set("")
 	c.showToken.Set(false)
 	c.request.Set("")
@@ -341,6 +343,8 @@ func (c *console) connection() {
 		})
 		ui.Text(t("MCP 地址", "MCP endpoint"))
 		ui.TextInput(c.address).ReadOnly(true).Style(s.Width(s.Fill))
+		ui.Text(t("网页控制台地址（可选）", "Web console URL (optional)"))
+		ui.TextInput(c.webAddress).ReadOnly(true).Style(s.Width(s.Fill))
 		ui.Text(t("访问令牌（重启后更换）", "Access token (rotates on restart)"))
 		ui.TextInput(c.token).ReadOnly(true).Password(func() bool { return !c.showToken.Get() }).Style(s.Width(s.Fill))
 		ui.Checkbox(c.showToken, t("显示令牌", "Show token")).Disabled(func() bool { return !c.running.Get() })

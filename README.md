@@ -116,3 +116,21 @@ load, install them in that interpreter's virtual environment. If files are
 missing or do not pass verification, rerun the installer. A timed-out or
 broken model process is closed; click again to retry. Rule-based guidance
 and human approval remain available throughout.
+
+## Web console: exclusive VNC and retained terminals
+
+The web console is a separate **opt-in loopback listener**, not another route on the MCP server. The MCP tunnel and MCP tool review still work as before. Browser sign-in uses the exact current MCP access token from the desktop console; it rotates when the local service restarts. The browser keeps it only in memory, never in a URL, cookie or local storage. A WebSocket needs a fresh backend-issued 30-second, one-use grant bound to the exact origin and endpoint. Reconnecting to a terminal requires a new grant, not a new shell.
+
+**本地启用：** 退出旧控制台，从自己的计算机启动，然后在桌面界面点「启动本机服务」，打开显示的「网页控制台地址」。普通 MCP 不需要这些设置。终端会话从所选工作目录启动，按当前操作系统用户权限运行，**工作目录不是沙盒**。只把访问令牌交给可以完整操作这台机器的人。
+
+```sh
+# Linux/macOS: web terminals, plus VNC if a local VNC server is already running.
+env WEB_MCP_CONSOLE=1 WEB_MCP_CONSOLE_VNC_TARGET=127.0.0.1:5900 go run -mod=readonly .
+```
+
+- Browse to [http://127.0.0.1:8766/console/](http://127.0.0.1:8766/console/) and paste the current MCP token. Omit the VNC target for terminals only. Use `WEB_MCP_CONSOLE_PORT` to change the loopback port.
+- **VNC:** the target is an operator-configured numeric loopback address running RFB. Web-MCP does not install, start or configure a VNC server. One Web-MCP viewer at a time; a second connection is rejected without displacing the first. Existing VNC clients outside Web-MCP are not kicked out. If the local VNC server requests a separate VNC password, enter it in the browser viewer; it is not the Web-MCP password and is sent only over the RFB connection. A locked or headless desktop still depends on your chosen VNC server and compositor.
+- **Terminals:** all Web-MCP browser terminals are listed and shown as separate live panes. Browser disconnects retain the shell and up to 128 KiB of output in memory. There are up to eight terminals, up to eight connections per terminal, and only one writer per terminal at a time. A terminal expires after 30 minutes with no viewer or after eight hours total. Ending the terminal or stopping the service closes its PTY and managed shell; this is not a guarantee that self-daemonized children are contained. Existing MCP tool calls and their separate retained shell are not connected to these panes. The PTY backend is available on Linux/macOS. On Windows, set `WEB_MCP_CONSOLE_TERMINAL=0` to enable VNC alone, with the VNC target set.
+- **Remote access:** the existing MCP tunnel does not expose this separate listener. Prefer a private network or an authenticated HTTPS reverse proxy. Only if explicitly exposing the web console, configure your separate trusted proxy to forward to the console port, including WebSocket upgrades, and set `WEB_MCP_CONSOLE_ORIGIN` to the exact HTTPS origin (e.g. `https://console.example.com`, no trailing slash); use an additional access gate and avoid logging authorization or WebSocket protocol headers. Nothing in Web-MCP provisions this route or deploys it. Unlike MCP, entering a command in an already authenticated interactive terminal does not open an MCP review prompt.
+
+The viewer and terminal renderer use locally bundled noVNC, xterm.js 5.5.0 and xterm-addon-fit 0.10.0. Their notices are shipped with the sources. No third-party CDN is required when using the console.
