@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,6 +21,9 @@ type Settings struct {
 	TunnelDomain string `json:"tunnelDomain,omitempty"`
 	TunnelConfig string `json:"tunnelConfig,omitempty"`
 	TunnelName   string `json:"tunnelName,omitempty"`
+	WebPort      int    `json:"webPort,omitempty"`
+	WebVNCTarget string `json:"webVNCTarget,omitempty"`
+	WebVNCOnly   bool   `json:"webVNCOnly,omitempty"`
 }
 
 func Default() Settings {
@@ -27,6 +31,28 @@ func Default() Settings {
 		return Settings{Shell: "pwsh"}
 	}
 	return Settings{Shell: "sh"}
+}
+
+// ValidateWebOptions validates the desktop's saved defaults, not an enablement
+// flag: saving connection options must not start a web listener.
+func ValidateWebOptions(port int, target string) error {
+	if port < 1 || port > 65535 {
+		return errors.New("web console port must be between 1 and 65535")
+	}
+	if target != "" {
+		addr, err := netip.ParseAddrPort(target)
+		if err != nil || !addr.Addr().Unmap().IsLoopback() || addr.Addr().Zone() != "" || addr.Port() == 0 {
+			return errors.New("VNC target must be a numeric loopback address and nonzero port")
+		}
+	}
+	return nil
+}
+
+func (s Settings) WebConsolePort() int {
+	if s.WebPort == 0 {
+		return 8766
+	}
+	return s.WebPort
 }
 
 func (s Settings) Validate() error {
@@ -53,7 +79,7 @@ func (s Settings) Validate() error {
 			return errors.New("tunnel address must be an HTTPS origin without credentials")
 		}
 	}
-	return nil
+	return ValidateWebOptions(s.WebConsolePort(), s.WebVNCTarget)
 }
 
 func (s Settings) IdleTimeout() time.Duration {

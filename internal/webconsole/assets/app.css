@@ -1,0 +1,10 @@
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#101521;color:#edf4ff}
+body{margin:0}main{max-width:1120px;margin:auto;padding:1.4rem}h1,h2,h3{margin:.3rem 0 .65rem}p{color:#bac9de}
+section,.terminal-card{background:#1a2436;border:1px solid #30405c;border-radius:.75rem;padding:1rem;margin-bottom:1rem}
+button,input{font:inherit;background:#122038;color:#edf4ff;border:1px solid #6a82a6;border-radius:.45rem;padding:.45rem .7rem}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible{outline:2px solid #71d2bf}
+form,.toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem}form[hidden],section[hidden],div[hidden]{display:none}
+#status{min-height:1.4em}#terminals{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,490px),1fr));margin-top:.8rem}
+.terminal-card{margin:0}.terminal-host{height:18rem;background:#0b111a;margin-top:.75rem;padding:.3rem;overflow:hidden}
+#vnc-screen{min-height:8rem;height:min(58vh,780px);background:#0b111a;margin-top:.75rem;overflow:hidden}
+.state{color:#b3c8e6;font-size:.9rem}

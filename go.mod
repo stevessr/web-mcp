@@ -4,8 +4,11 @@ go 1.27.3
 
 require (
 	github.com/MoeForge/moejs v0.1.1
+	github.com/creack/pty v1.1.24
 	github.com/egoist/mygo v1.0.0-beta.10
+	github.com/gorilla/websocket v1.5.3
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	golang.org/x/sys v0.48.0
 )
 
 require (
@@ -20,7 +23,6 @@ require (
 	golang.org/x/net v0.59.0 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )

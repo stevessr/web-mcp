@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -32,11 +33,13 @@ type console struct {
 	modelMessage               *ui.Signal[string]
 	modelBusy, modelConfigured *ui.Signal[bool]
 
-	dir, domain, config, tunnelName                                  *ui.Signal[string]
-	status, publicStatus, address, token, connectionStatus           *ui.Signal[string]
-	request, advice, pending, activity                               *ui.Signal[string]
-	shell, idle, activeShell, shellStatus, prefStatus, runtimes      *ui.Signal[string]
-	running, tunnelRunning, waiting, reviewed, showToken, persistent *ui.Signal[bool]
+	dir, domain, config, tunnelName                                    *ui.Signal[string]
+	status, publicStatus, address, webAddress, token, connectionStatus *ui.Signal[string]
+	webPort, webTarget, webStatus                                      *ui.Signal[string]
+	webTerminal, webRunning                                            *ui.Signal[bool]
+	request, advice, pending, activity                                 *ui.Signal[string]
+	shell, idle, activeShell, shellStatus, prefStatus, runtimes        *ui.Signal[string]
+	running, tunnelRunning, waiting, reviewed, showToken, persistent   *ui.Signal[bool]
 }
 
 func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *console {
@@ -54,8 +57,11 @@ func newConsole(lang consoleLanguage, prefs settings.Settings, loadErr error) *c
 		config: signal(prefs.TunnelConfig), tunnelName: signal(prefs.TunnelName),
 		connectionStatus: signal(""),
 		status:           signal(t("本机服务未启动", "Local service stopped")),
-		publicStatus:     signal(lang.tunnelStatus("Stopped")), address: signal(""), token: signal(""),
-		request: signal(""), advice: signal(""), pending: signal(t("暂无待审批请求", "No pending request")),
+		publicStatus:     signal(lang.tunnelStatus("Stopped")), address: signal(""), webAddress: signal(""), token: signal(""),
+		webPort: signal(strconv.Itoa(prefs.WebConsolePort())), webTarget: signal(prefs.WebVNCTarget),
+		webStatus: signal(t("未启用", "Disabled")), webRunning: ui.NewSignal(false),
+		webTerminal: ui.NewSignal(runtime.GOOS != "windows" && !prefs.WebVNCOnly),
+		request:     signal(""), advice: signal(""), pending: signal(t("暂无待审批请求", "No pending request")),
 		activity: signal(lang.activity(nil)), shell: signal(prefs.Shell),
 		idle:        signal(strconv.Itoa(int(prefs.IdleTimeout().Seconds()))),
 		activeShell: signal(t("无运行中的 Shell 配置", "No active shell configuration")),
@@ -167,6 +173,11 @@ func (c *console) startLocal() {
 	c.rememberConnection(true, false)
 	c.running.Set(true)
 	c.address.Set(srv.URL)
+	c.webAddress.Set(srv.WebConsoleURL())
+	c.webRunning.Set(srv.WebConsoleURL() != "")
+	if c.webRunning.Get() {
+		c.webStatus.Set(t("已从启动参数启用", "Enabled by process configuration"))
+	}
 	c.token.Set(srv.Token)
 	c.showToken.Set(false)
 	c.activity.Set(c.lang.activity(nil))
@@ -193,6 +204,9 @@ func (c *console) stopAll() {
 	c.advice.Set("")
 	c.shown = ""
 	c.address.Set("")
+	c.webAddress.Set("")
+	c.webRunning.Set(false)
+	c.webStatus.Set(t("未启用", "Disabled"))
 	c.token.Set("")
 	c.showToken.Set(false)
 	c.request.Set("")
@@ -201,6 +215,68 @@ func (c *console) stopAll() {
 	c.publicStatus.Set(c.lang.tunnelStatus("Stopped"))
 	c.activeShell.Set(t("无运行中的 Shell 配置", "No active shell configuration"))
 	c.shellStatus.Set(c.lang.shellStatus("No retained shell"))
+}
+
+func (c *console) webOptions() (server.WebOptions, error) {
+	port, err := strconv.Atoi(strings.TrimSpace(c.webPort.Peek()))
+	if err != nil {
+		return server.WebOptions{}, fmt.Errorf("%s", c.lang.text("端口必须为数字", "Port must be a number"))
+	}
+	opts := server.WebOptions{Port: port, VNCTarget: strings.TrimSpace(c.webTarget.Peek()), Terminal: runtime.GOOS != "windows" && c.webTerminal.Peek()}
+	if err := settings.ValidateWebOptions(opts.Port, opts.VNCTarget); err != nil {
+		return server.WebOptions{}, err
+	}
+	if !opts.Terminal && opts.VNCTarget == "" {
+		return server.WebOptions{}, fmt.Errorf("%s", c.lang.text("请选择网页终端或填写本机 VNC 地址", "Enable web terminals or enter a local VNC target"))
+	}
+	return opts, nil
+}
+
+func (c *console) saveWebOptions() {
+	t := c.lang.text
+	opts, err := c.webOptions()
+	if err != nil {
+		c.webStatus.Set(err.Error())
+		return
+	}
+	next := c.prefs
+	next.WebPort, next.WebVNCTarget, next.WebVNCOnly = opts.Port, opts.VNCTarget, !opts.Terminal
+	if err := c.writeSettings(next); err != nil {
+		c.webStatus.Set(t("设置未保存：", "Settings not saved: ") + err.Error())
+		return
+	}
+	c.prefs = next
+	c.webStatus.Set(t("已保存参数。不会自动启用。", "Options saved. The web console will not start automatically."))
+}
+
+func (c *console) startWeb() {
+	t := c.lang.text
+	if c.srv == nil || c.webRunning.Get() {
+		return
+	}
+	opts, err := c.webOptions()
+	if err != nil {
+		c.webStatus.Set(err.Error())
+		return
+	}
+	address, err := c.srv.StartWebConsole(opts)
+	if err != nil {
+		c.webStatus.Set(t("网页控制台未启动：", "Web console not started: ") + err.Error())
+		return
+	}
+	c.webAddress.Set(address)
+	c.webRunning.Set(true)
+	c.webStatus.Set(t("网页控制台正在监听本机地址。", "The web console is listening on loopback."))
+}
+
+func (c *console) stopWeb() {
+	if c.srv == nil || !c.webRunning.Get() {
+		return
+	}
+	c.srv.StopWebConsole()
+	c.webAddress.Set("")
+	c.webRunning.Set(false)
+	c.webStatus.Set(c.lang.text("网页连接和终端已关闭；MCP 仍在运行。", "Browser connections and terminals closed; MCP is still running."))
 }
 
 func (c *console) savePrefs() {
@@ -344,6 +420,24 @@ func (c *console) connection() {
 		ui.Text(t("访问令牌（重启后更换）", "Access token (rotates on restart)"))
 		ui.TextInput(c.token).ReadOnly(true).Password(func() bool { return !c.showToken.Get() }).Style(s.Width(s.Fill))
 		ui.Checkbox(c.showToken, t("显示令牌", "Show token")).Disabled(func() bool { return !c.running.Get() })
+	})
+	section(t("网页控制台 · 本机独立开关", "Web console · Local control"), func() {
+		hint(t("与 MCP 共用令牌。网页终端可用当前系统用户权限执行命令；会话不经 MCP 审批。", "Uses the MCP token. Interactive terminals run with your OS user privileges and do not go through MCP approval."))
+		field(t("网页端口", "Web port"), c.webPort, "8766")
+		field(t("本机 VNC 地址（可留空）", "Local VNC target (optional)"), c.webTarget, "127.0.0.1:5900")
+		if runtime.GOOS != "windows" {
+			ui.Checkbox(c.webTerminal, t("允许网页持久终端", "Allow retained web terminals"))
+		} else {
+			hint(t("Windows 目前仅支持网页 VNC。", "On Windows only web VNC is available."))
+		}
+		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+			ui.Button(t("保存参数", "Save options")).Disabled(c.webRunning).OnClick(c.saveWebOptions)
+			ui.PrimaryButton(t("启用网页控制台", "Enable web console")).Disabled(func() bool { return !c.running.Get() || c.webRunning.Get() }).OnClick(c.startWeb)
+			ui.Button(t("关闭网页控制台和终端", "Stop web console and terminals")).Disabled(func() bool { return !c.webRunning.Get() }).OnClick(c.stopWeb)
+		})
+		ui.Text(t("网页控制台地址", "Web console URL"))
+		ui.TextInput(c.webAddress).ReadOnly(true).Style(s.Width(s.Fill))
+		ui.Text(c.webStatus).Style(s.Width(s.Fill))
 	})
 	section(t("Cloudflare 隧道 · 可选", "Cloudflare Tunnel · Optional"), func() {
 		hint(t("默认只监听本机。开启隧道会提供公网入口；请保管令牌。", "The service is local by default. A tunnel exposes a public endpoint; keep the token private."))
